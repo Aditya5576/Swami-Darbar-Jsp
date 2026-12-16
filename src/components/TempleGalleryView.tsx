@@ -10,6 +10,7 @@ import {
 import { toMarathiDigits } from '../data/saramrut';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import {
   ChevronLeft,
   ChevronRight,
@@ -78,6 +79,12 @@ export const TempleGalleryView: React.FC = () => {
   const [imageLoading, setImageLoading] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const lightboxCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const lightboxDialogRef = useDialogA11y(
+    isLightboxOpen,
+    () => setIsLightboxOpen(false),
+    lightboxCloseBtnRef
+  );
   const touchStartX = useRef<number | null>(null);
   const photosCountRef = useRef(photos.length);
   photosCountRef.current = photos.length;
@@ -207,13 +214,11 @@ export const TempleGalleryView: React.FC = () => {
     [totalCount]
   );
 
-  // Keyboard navigation in Fullscreen Darshan Lightbox
+  // Arrow-key navigation in Fullscreen Darshan Lightbox (Escape, focus & scroll lock handled by useDialogA11y)
   useEffect(() => {
     if (!isLightboxOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsLightboxOpen(false);
-      } else if (e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowLeft') {
         goPrev(true);
       } else if (e.key === 'ArrowRight') {
         goNext(true);
@@ -576,11 +581,13 @@ export const TempleGalleryView: React.FC = () => {
       {/* 4. Fullscreen Darshan Lightbox Modal */}
       {isLightboxOpen && (
         <div
+          ref={lightboxDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label={t('galleryFullscreen')}
           onClick={() => setIsLightboxOpen(false)}
-          className="fixed inset-0 z-50 h-dvh bg-black/95 flex flex-col justify-between pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none overflow-hidden"
+          className="fixed inset-0 z-50 h-dvh bg-black/95 flex flex-col justify-between pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none overflow-hidden focus:outline-none"
         >
           {/* Top Bar */}
           <div
@@ -627,6 +634,7 @@ export const TempleGalleryView: React.FC = () => {
               </a>
 
               <button
+                ref={lightboxCloseBtnRef}
                 type="button"
                 onClick={() => setIsLightboxOpen(false)}
                 aria-label={t('close')}

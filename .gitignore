@@ -1,8 +1,16 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+.vite/
+.aistudio/
+private-archive/
 .DS_Store
 *.log
+*.tsbuildinfo
+*.tar.gz
+*.sha256
 .env*
 !.env.example
+

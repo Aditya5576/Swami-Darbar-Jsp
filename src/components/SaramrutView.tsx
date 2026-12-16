@@ -13,6 +13,17 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { templeSound } from '../utils/audioChime';
 import {
+  SARAMRUT_STORAGE_KEYS,
+  SaramrutLastReadState as LastReadState,
+  SaramrutReaderPrefs as ReaderPrefs,
+  loadSaramrutBookmark,
+  loadSaramrutCompletedAdhyays,
+  loadSaramrutLastRead,
+  loadSaramrutParayanMode,
+  loadSaramrutReaderPrefs,
+  saveSaramrutStorageValue,
+} from '../utils/saramrutStorage';
+import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
@@ -32,25 +43,6 @@ import {
   Type,
   Sparkles,
 } from 'lucide-react';
-
-interface LastReadState {
-  adhyayId: number;
-  scrollPercent: number;
-  updatedAt: string;
-}
-
-interface ReaderPrefs {
-  fontSize: ReaderFontSize;
-  theme: ReaderTheme;
-}
-
-const STORAGE_KEYS = {
-  parayanMode: 'swami_saramrut_parayan_mode',
-  completed: 'swami_saramrut_completed_adhyays',
-  bookmark: 'swami_saramrut_bookmark',
-  lastRead: 'swami_saramrut_last_read',
-  prefs: 'swami_saramrut_reader_prefs',
-};
 
 const FONT_SIZE_CLASSES: Record<ReaderFontSize, { verse: string; label: string; sample: string }> = {
   sm: { verse: 'text-[15px] leading-[1.9]', label: 'A-', sample: '15px' },
@@ -112,16 +104,6 @@ const READER_THEME_STYLES: Record<
   },
 };
 
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 /** Splits a verse ending in ॥१२॥ into [body, numeral] so the verse number renders cleanly. */
 function splitVerseAndMarker(verse: string): { body: string; marker: string } {
   const match = verse.match(/(॥[०-९]+॥)\s*$/);
@@ -135,22 +117,13 @@ function splitVerseAndMarker(verse: string): { body: string; marker: string } {
 export const SaramrutView: React.FC = () => {
   const { language, t } = useLanguage();
 
-  // Persistent state
-  const [parayanMode, setParayanMode] = useState<ParayanMode>(() =>
-    readStorage<ParayanMode>(STORAGE_KEYS.parayanMode, '7day')
-  );
-  const [completedAdhyays, setCompletedAdhyays] = useState<number[]>(() =>
-    readStorage<number[]>(STORAGE_KEYS.completed, [])
-  );
-  const [bookmarkedAdhyay, setBookmarkedAdhyay] = useState<number | null>(() =>
-    readStorage<number | null>(STORAGE_KEYS.bookmark, null)
-  );
-  const [lastRead, setLastRead] = useState<LastReadState | null>(() =>
-    readStorage<LastReadState | null>(STORAGE_KEYS.lastRead, null)
-  );
-  const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(() =>
-    readStorage<ReaderPrefs>(STORAGE_KEYS.prefs, { fontSize: 'md', theme: 'parchment' })
-  );
+  // Persistent state (validated safely without mutating/resetting on init)
+  const [parayanMode, setParayanMode] = useState<ParayanMode>(loadSaramrutParayanMode);
+  const [completedAdhyays, setCompletedAdhyays] = useState<number[]>(loadSaramrutCompletedAdhyays);
+  const [bookmarkedAdhyay, setBookmarkedAdhyay] = useState<number | null>(loadSaramrutBookmark);
+  const [lastRead, setLastRead] = useState<LastReadState | null>(loadSaramrutLastRead);
+  const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadSaramrutReaderPrefs);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   // Active reader & UI state
   const [activeAdhyayId, setActiveAdhyayId] = useState<number | null>(null);
@@ -165,28 +138,65 @@ export const SaramrutView: React.FC = () => {
   const pendingRestorePercentRef = useRef<number | null>(null);
   const readerTopRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync persistent state to localStorage
+  // Refs prevent accidental writes during initial mount / StrictMode re-invocation
+  const prevParayanModeRef = useRef(parayanMode);
+  const prevCompletedRef = useRef(completedAdhyays);
+  const prevBookmarkRef = useRef(bookmarkedAdhyay);
+  const prevLastReadRef = useRef(lastRead);
+  const prevPrefsRef = useRef(readerPrefs);
+
+  const persistSaramrutKey = useCallback(
+    (key: string, value: unknown) => {
+      const res = saveSaramrutStorageValue(key, value);
+      if (!res.ok) {
+        setStorageWarning(
+          res.errorType === 'quota'
+            ? language === 'mr'
+              ? 'डिव्हाइस स्टोरेज भरले आहे — सारामृत प्रगती सेव्ह करता आली नाही.'
+              : 'Device storage is full — Saramrut progress could not be saved.'
+            : language === 'mr'
+            ? 'डिव्हाइस स्टोरेज उपलब्ध नाही — बदल तात्पुरते आहेत.'
+            : 'Device storage unavailable — changes are temporary for this session.'
+        );
+      } else {
+        setStorageWarning(null);
+      }
+    },
+    [language]
+  );
+
+  // Sync persistent state to localStorage only after state changes post-mount
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.parayanMode, JSON.stringify(parayanMode));
-  }, [parayanMode]);
+    if (prevParayanModeRef.current === parayanMode) return;
+    prevParayanModeRef.current = parayanMode;
+    persistSaramrutKey(SARAMRUT_STORAGE_KEYS.parayanMode, parayanMode);
+  }, [parayanMode, persistSaramrutKey]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.completed, JSON.stringify(completedAdhyays));
-  }, [completedAdhyays]);
+    if (prevCompletedRef.current === completedAdhyays) return;
+    prevCompletedRef.current = completedAdhyays;
+    persistSaramrutKey(SARAMRUT_STORAGE_KEYS.completed, completedAdhyays);
+  }, [completedAdhyays, persistSaramrutKey]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.bookmark, JSON.stringify(bookmarkedAdhyay));
-  }, [bookmarkedAdhyay]);
+    if (prevBookmarkRef.current === bookmarkedAdhyay) return;
+    prevBookmarkRef.current = bookmarkedAdhyay;
+    persistSaramrutKey(SARAMRUT_STORAGE_KEYS.bookmark, bookmarkedAdhyay);
+  }, [bookmarkedAdhyay, persistSaramrutKey]);
 
   useEffect(() => {
+    if (prevLastReadRef.current === lastRead) return;
+    prevLastReadRef.current = lastRead;
     if (lastRead) {
-      localStorage.setItem(STORAGE_KEYS.lastRead, JSON.stringify(lastRead));
+      persistSaramrutKey(SARAMRUT_STORAGE_KEYS.lastRead, lastRead);
     }
-  }, [lastRead]);
+  }, [lastRead, persistSaramrutKey]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.prefs, JSON.stringify(readerPrefs));
-  }, [readerPrefs]);
+    if (prevPrefsRef.current === readerPrefs) return;
+    prevPrefsRef.current = readerPrefs;
+    persistSaramrutKey(SARAMRUT_STORAGE_KEYS.prefs, readerPrefs);
+  }, [readerPrefs, persistSaramrutKey]);
 
   const activeAdhyay: SaramrutAdhyay | null = useMemo(
     () => (activeAdhyayId ? SARAMRUT_ADHYAYS.find(a => a.id === activeAdhyayId) || null : null),
@@ -692,6 +702,14 @@ export const SaramrutView: React.FC = () => {
 
   return (
     <div className="space-y-3.5 sm:space-y-4 max-w-full">
+      {storageWarning && (
+        <div
+          role="alert"
+          className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-xs font-bold text-amber-950 text-center"
+        >
+          {storageWarning}
+        </div>
+      )}
       {/* 1. Granth Header Card */}
       <div className="rounded-2xl sm:rounded-3xl bg-white p-4 sm:p-5 border border-orange-200/80 shadow-xs space-y-3.5">
         <div className="flex items-center gap-3">

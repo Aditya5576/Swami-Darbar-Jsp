@@ -15,6 +15,13 @@ import {
   validateMediaFile,
 } from '../utils/offlineMediaStore';
 import {
+  MAX_JAPA_BEADS,
+  StorageWriteResult,
+  loadJapaProgress,
+  saveJapaCount,
+  saveTotalMalas,
+} from '../utils/japaStorage';
+import {
   Volume2,
   RotateCcw,
   Award,
@@ -39,9 +46,18 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
   const network = useNetworkStatus();
   const [activeTab, setActiveTab] = useState<'japa' | 'tarak_mantra' | 'stotra_sangrah' | 'bhajan_videos' | 'aarti' | 'agnihotra' | 'atharvashirsha'>('japa');
 
-  // Japa Mala State
-  const [japaCount, setJapaCount] = useState(0);
-  const [totalMalas, setTotalMalas] = useState(0);
+  // Japa Mala State (safely initialized without mutating/resetting existing storage)
+  const [initialJapa] = useState(() => loadJapaProgress());
+  const [japaCount, setJapaCount] = useState(initialJapa.japaCount);
+  const [totalMalas, setTotalMalas] = useState(initialJapa.totalMalas);
+  const [japaStorageWarning, setJapaStorageWarning] = useState<string | null>(() => {
+    if (!initialJapa.storageAvailable) {
+      return language === 'mr'
+        ? 'डिव्हाइस स्टोरेज उपलब्ध नाही — जप संख्या फक्त या सेशनसाठी राहील.'
+        : 'Device storage unavailable — Japa count is temporary for this session.';
+    }
+    return null;
+  });
   const [showCelebration, setShowCelebration] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resetFeedback, setResetFeedback] = useState<string | null>(null);
@@ -115,51 +131,82 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
     }
   };
 
-  useEffect(() => {
-    const savedMalas = localStorage.getItem('swami_total_malas');
-    if (savedMalas) {
-      setTotalMalas(parseInt(savedMalas, 10));
-    }
-    const savedCount = localStorage.getItem('swami_current_japa_count');
-    if (savedCount) {
-      setJapaCount(parseInt(savedCount, 10) || 0);
-    }
-  }, []);
+  const formatStorageWarning = useCallback(
+    (res: StorageWriteResult): string => {
+      if (res.errorType === 'quota') {
+        return language === 'mr'
+          ? 'डिव्हाइस स्टोरेज भरले आहे — जप संख्या सेव्ह करता आली नाही.'
+          : 'Device storage is full — Japa progress could not be saved.';
+      }
+      return language === 'mr'
+        ? 'डिव्हाइस स्टोरेज उपलब्ध नाही — बदल सेव्ह होऊ शकले नाहीत.'
+        : 'Device storage unavailable — changes could not be saved.';
+    },
+    [language]
+  );
 
   const handleBeadClick = () => {
     const nextCount = japaCount + 1;
-    if (nextCount >= 108) {
+    if (nextCount >= MAX_JAPA_BEADS) {
       setJapaCount(0);
-      localStorage.setItem('swami_current_japa_count', '0');
       const newTotal = totalMalas + 1;
       setTotalMalas(newTotal);
-      localStorage.setItem('swami_total_malas', String(newTotal));
+
+      const countRes = saveJapaCount(0);
+      const malasRes = saveTotalMalas(newTotal);
+      if (!countRes.ok) {
+        setJapaStorageWarning(formatStorageWarning(countRes));
+      } else if (!malasRes.ok) {
+        setJapaStorageWarning(formatStorageWarning(malasRes));
+      } else {
+        setJapaStorageWarning(null);
+      }
+
       setShowCelebration(true);
       setTimeout(() => setShowCelebration(false), 4500);
     } else {
       setJapaCount(nextCount);
-      localStorage.setItem('swami_current_japa_count', String(nextCount));
+      const countRes = saveJapaCount(nextCount);
+      if (!countRes.ok) {
+        setJapaStorageWarning(formatStorageWarning(countRes));
+      } else {
+        setJapaStorageWarning(null);
+      }
     }
   };
 
   const handleExecuteReset = (resetAll = false) => {
     setJapaCount(0);
-    localStorage.setItem('swami_current_japa_count', '0');
+    const countRes = saveJapaCount(0);
+    let malasRes: StorageWriteResult = { ok: true };
     if (resetAll) {
       setTotalMalas(0);
-      localStorage.setItem('swami_total_malas', '0');
+      malasRes = saveTotalMalas(0);
     }
     setShowResetConfirm(false);
-    setResetFeedback(
-      language === 'mr'
-        ? resetAll
-          ? 'जपमाळ व सर्व माळा रिसेट झाल्या!'
-          : 'जप संख्या ० वर रिसेट झाली!'
-        : resetAll
-        ? 'Japa count and all malas reset to 0!'
-        : 'Japa count reset to 0!'
-    );
-    setTimeout(() => setResetFeedback(null), 3000);
+
+    const writeFailed = !countRes.ok || !malasRes.ok;
+    if (writeFailed) {
+      const failedRes = !countRes.ok ? countRes : malasRes;
+      setJapaStorageWarning(formatStorageWarning(failedRes));
+      setResetFeedback(
+        language === 'mr'
+          ? 'स्क्रीनवरील संख्या ० झाली, पण डिव्हाइस स्टोरेजमध्ये सेव्ह होऊ शकली नाही.'
+          : 'Counter reset on screen, but could not be saved to device storage.'
+      );
+    } else {
+      setJapaStorageWarning(null);
+      setResetFeedback(
+        language === 'mr'
+          ? resetAll
+            ? 'जपमाळ व सर्व माळा रिसेट झाल्या!'
+            : 'जप संख्या ० वर रिसेट झाली!'
+          : resetAll
+          ? 'Japa count and all malas reset to 0!'
+          : 'Japa count reset to 0!'
+      );
+    }
+    setTimeout(() => setResetFeedback(null), 3500);
   };
 
   const progressPercentage = Math.round((japaCount / 108) * 100);
@@ -257,6 +304,16 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
             <div className="rounded-xl bg-orange-50 border border-orange-300 p-2 text-xs font-bold text-orange-900 flex items-center justify-center gap-1.5 animate-in fade-in">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{resetFeedback}</span>
+            </div>
+          )}
+
+          {/* Storage Write/Unavailable Warning */}
+          {japaStorageWarning && (
+            <div
+              role="alert"
+              className="rounded-xl bg-amber-50 border border-amber-300 p-2 text-xs font-bold text-amber-950 text-center"
+            >
+              {japaStorageWarning}
             </div>
           )}
 

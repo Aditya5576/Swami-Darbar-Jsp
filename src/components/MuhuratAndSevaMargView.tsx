@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { SHUBH_MUHURATS_2026, SEVA_DEPARTMENTS, GURUPITH_INFO } from '../data/calendar2026Data';
 import { useLanguage } from '../context/LanguageContext';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import { TempleGalleryView } from './TempleGalleryView';
 import {
   Sparkles,
@@ -32,6 +33,12 @@ export const MuhuratAndSevaMargView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'gurupith' | 'gallery' | 'muhurat' | 'departments'>('gurupith');
   const [addressCopied, setAddressCopied] = useState(false);
   const [showFullDarshan, setShowFullDarshan] = useState(false);
+  const darshanCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const darshanDialogRef = useDialogA11y(
+    showFullDarshan,
+    () => setShowFullDarshan(false),
+    darshanCloseBtnRef
+  );
 
   const handleCopyAddress = () => {
     navigator.clipboard.writeText(
@@ -481,11 +488,13 @@ export const MuhuratAndSevaMargView: React.FC = () => {
       {/* Full-Screen Direct Murti Darshan Modal */}
       {showFullDarshan && (
         <div
+          ref={darshanDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label={language === 'mr' ? 'प्रत्यक्ष मूर्ती दर्शन' : 'Shree Swami Samarth Darshan'}
           onClick={() => setShowFullDarshan(false)}
-          className="fixed inset-0 z-50 h-dvh bg-black/95 backdrop-blur-md flex flex-col items-center justify-between px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] animate-in fade-in overflow-hidden"
+          className="fixed inset-0 z-50 h-dvh bg-black/95 backdrop-blur-md flex flex-col items-center justify-between px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] animate-in fade-in overflow-hidden focus:outline-none"
         >
           {/* Top Bar with Title & Close Button */}
           <div
@@ -505,10 +514,11 @@ export const MuhuratAndSevaMargView: React.FC = () => {
             </div>
 
             <button
+              ref={darshanCloseBtnRef}
               type="button"
               onClick={() => setShowFullDarshan(false)}
               className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition active:scale-90 shrink-0"
-              aria-label="Close Darshan"
+              aria-label={t('close')}
             >
               <X className="w-6 h-6" />
             </button>

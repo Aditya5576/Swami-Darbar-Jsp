@@ -1,15 +1,14 @@
 # AI Handover & Change Control
 
-## 1. Current Baseline Status (Verified M01.03)
-- **Release:** `2.6.0` (`src/data/releaseNotes.ts:28`)
-- **Workspace Checks (Verified 2026-12-16 post-M01.03, exit codes `0`):**
+## 1. Current Baseline Status (Verified M02.01)
+- **Release:** `2.6.0` (`src/data/releaseNotes.ts:28`) | **Primary Platform:** Google AI Studio (development, native GitHub sync, publishing; Codex/Antigravity only when explicitly justified & approved)
+- **Workspace Checks (Verified 2026-12-16 post-M02.01, exit codes `0`):**
   - `npm run lint` (`tsc --noEmit`): **PASS** (`0` errors)
-  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`49/49` tests, `14` suites)
-  - `npm run build` (`vite build` v8.3.5 + `PWA v2.0.0 generateSW`): **PASS** (`1710` modules in `966ms`, `0` warnings, `dist/sw.js` + `dist/manifest.webmanifest` `theme_color: #7c2d12`, `44` precache entries / `4901.09 KiB`, `dist/` `5.27 MiB`)
-- **GitHub Baseline Comparison (`Aditya5576/Swami-Darbar-Jsp`, branch `main`):**
-  - Verified remote HEAD: `5fa761e35ed2947ba4f1971df869b6938391c8ef` (`2026-11-24T04:19:43Z`, release `v2.4.2`, `80` blobs). Local `.git` remains absent (`NO_GIT_REPO`); GitHub synchronization (`backup/` + `sync/v2.6.0`) remains pending owner execution.
+  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`52/52` tests, `15` suites)
+  - `npm run build` (`vite build` v8.3.5 + `PWA v2.0.0 generateSW`): **PASS** (`1712` modules in `887ms`, `0` warnings, `dist/sw.js` + `dist/manifest.webmanifest` `theme_color: #7c2d12`, `44` precache entries / `4906.44 KiB`, `dist/` `5.27 MiB`)
+- **GitHub Synchronization (`M01.04`, Owner-Confirmed):** Synchronized directly to `main` via AI Studio native GitHub integration (`66` changed files, `1` new commit, `11` old screenshots removed); owner also created `backup/v2.4.2` & `sync/v2.6.0` branches and holds pre-/post-cleanup ZIPs. *(New remote commit SHA not queried locally; `.git` remains absent `NO_GIT_REPO`.)*
 - **Flagged File (`src/components/StotraSangrahView.tsx`):** Verified unchanged (`801` lines, SHA-256 `67f9bc779df51edad95340f81b7649b5f701234c3b3c36c4d3a15d1c69a44398`); prior pre-M00.02 session edit origin remains **UNVERIFIED**.
-- **M01.03 Status (2026-12-16):** **COMPLETE.** Owner downloaded verified `v2.6.0` ZIP + internal tarball (`119` files, `10.30 MiB`, SHA-256 `c99cb2489bc3a441a7b0ece57c4c23b97681cb9df6d522bab8e979434a19b290`). Relocated `27` unreferenced files (`13` screenshots + `14` PDFs, `6.91 MiB`) to `.aistudio/private-archive/assets/aistudio/`, fixed `vite.config.ts:184` (`import.meta.dirname`) & `theme_color` (`#7c2d12`), removed `motion` (`bun remove motion`, keeping `bun.lock` consistent), and retained `@google/genai` + Gemini platform config.
+- **M02.01 Status (2026-12-16):** **COMPLETE.** Hardened Japa (`japaStorage.ts`, `NityaSevaView.tsx`) & Saramrut (`saramrutStorage.ts`, `SaramrutView.tsx`) storage; integrated `useDialogA11y` on Darshan modal (`MuhuratAndSevaMargView.tsx`) & Gallery lightbox (`TempleGalleryView.tsx`); updated `.gitignore`; documented unreferenced `public/test_crop.jpg` (`312,528 B`, untouched); added M02.01 regression tests (`52/52` PASS).
 - **Unverified Outside This Container (`UNVERIFIED`):**
   - Headless/desktop browser runtime (live `/api/*` scrapes, interactive SW updates, Cache Storage).
   - Real-device iOS Safari standalone PWA & Android Chrome runtime behavior.

@@ -64,6 +64,23 @@ import {
   CALENDAR_PRECACHE_SNAPSHOT_URL,
   CORE_CALENDAR_PRECACHE_URLS,
 } from './offlineMediaStore';
+import {
+  JAPA_COUNT_KEY,
+  TOTAL_MALAS_KEY,
+  loadJapaProgress,
+  saveJapaCount,
+  saveJapaProgress,
+  saveTotalMalas,
+} from './japaStorage';
+import {
+  SARAMRUT_STORAGE_KEYS,
+  loadSaramrutBookmark,
+  loadSaramrutCompletedAdhyays,
+  loadSaramrutLastRead,
+  loadSaramrutParayanMode,
+  loadSaramrutReaderPrefs,
+  saveSaramrutStorageValue,
+} from './saramrutStorage';
 
 import { LanguageProvider } from '../context/LanguageContext';
 import App from '../App';
@@ -2527,6 +2544,226 @@ describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
     assert.ok(appSrc.includes('prefetchTabChunk'), 'App.tsx must prefetch lazy tabs on intent/idle');
     assert.ok(appSrc.includes('startTransition'), 'App.tsx must wrap tab switches in React startTransition');
     assert.ok(appSrc.includes('nav-transition-forward') && appSrc.includes('nav-transition-backward'), 'App.tsx must apply directional tab transitions');
+  });
+});
+
+// ============================================================================
+// 15. M02.01 RELIABILITY: JAPA & SARAMRUT STORAGE SAFETY + MODAL A11Y
+// ============================================================================
+describe('M02.01 Reliability, Storage Safety & Modal Accessibility', () => {
+  it('preserves valid Japa progress, tolerates malformed entries without overwriting, and reports quota/unavailable errors', () => {
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+
+    try {
+      // Valid existing progress must load intact
+      mem.setItem(JAPA_COUNT_KEY, '42');
+      mem.setItem(TOTAL_MALAS_KEY, '7');
+      const valid = loadJapaProgress();
+      assert.equal(valid.japaCount, 42);
+      assert.equal(valid.totalMalas, 7);
+      assert.equal(valid.storageAvailable, true);
+      assert.equal(valid.hadMalformedJapaCount, false);
+      assert.equal(valid.hadMalformedTotalMalas, false);
+
+      // Malformed bead count must not destroy valid Mala total or overwrite existing keys
+      mem.setItem(JAPA_COUNT_KEY, 'corrupt-abc');
+      mem.setItem(TOTAL_MALAS_KEY, '15');
+      const partialCorrupt = loadJapaProgress();
+      assert.equal(partialCorrupt.japaCount, 0);
+      assert.equal(partialCorrupt.totalMalas, 15);
+      assert.equal(partialCorrupt.hadMalformedJapaCount, true);
+      assert.equal(mem.getItem(JAPA_COUNT_KEY), 'corrupt-abc', 'Initialization read must not silently overwrite existing key');
+      assert.equal(mem.getItem(TOTAL_MALAS_KEY), '15');
+
+      // Negative, NaN, and >= 108 bead values are safely rejected
+      mem.setItem(JAPA_COUNT_KEY, '108');
+      mem.setItem(TOTAL_MALAS_KEY, '-3');
+      const invalidRange = loadJapaProgress();
+      assert.equal(invalidRange.japaCount, 0);
+      assert.equal(invalidRange.totalMalas, 0);
+      assert.equal(invalidRange.hadMalformedJapaCount, true);
+      assert.equal(invalidRange.hadMalformedTotalMalas, true);
+
+      // QuotaExceededError is surfaced honestly instead of reporting false success
+      const quotaStorage: Storage = {
+        ...mem,
+        setItem() {
+          const err = new Error('Storage quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        },
+      };
+      (globalThis as Record<string, unknown>).localStorage = quotaStorage;
+      const quotaCountRes = saveJapaCount(19);
+      assert.equal(quotaCountRes.ok, false);
+      assert.equal(quotaCountRes.errorType, 'quota');
+      const quotaMalaRes = saveTotalMalas(8);
+      assert.equal(quotaMalaRes.ok, false);
+      assert.equal(quotaMalaRes.errorType, 'quota');
+
+      // SecurityError / blocked storage on read & write handled cleanly
+      const blockedStorage: Storage = {
+        get length() {
+          return 0;
+        },
+        clear() {},
+        key() {
+          return null;
+        },
+        removeItem() {},
+        getItem() {
+          const err = new Error('Access denied');
+          err.name = 'SecurityError';
+          throw err;
+        },
+        setItem() {
+          const err = new Error('Access denied');
+          err.name = 'SecurityError';
+          throw err;
+        },
+      };
+      (globalThis as Record<string, unknown>).localStorage = blockedStorage;
+      const unavailableLoad = loadJapaProgress();
+      assert.equal(unavailableLoad.storageAvailable, false);
+      assert.equal(unavailableLoad.japaCount, 0);
+      assert.equal(unavailableLoad.totalMalas, 0);
+
+      const unavailableSave = saveJapaProgress(5, 2);
+      assert.equal(unavailableSave.ok, false);
+      assert.equal(unavailableSave.errorType, 'unavailable');
+
+      // Verify NityaSevaView SSR renders cleanly with valid preserved state and with blocked storage
+      (globalThis as Record<string, unknown>).localStorage = mem;
+      mem.setItem(JAPA_COUNT_KEY, '27');
+      mem.setItem(TOTAL_MALAS_KEY, '4');
+      (globalThis as Record<string, unknown>).window = { localStorage: mem };
+      const mrHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(NityaSevaView))
+      );
+      assert.ok(mrHtml.includes('27') && mrHtml.includes('4'), 'NityaSevaView must preserve valid Japa count & total Malas on init');
+
+      (globalThis as Record<string, unknown>).localStorage = blockedStorage;
+      (globalThis as Record<string, unknown>).window = { localStorage: blockedStorage };
+      const blockedHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(NityaSevaView))
+      );
+      assert.ok(blockedHtml.includes('role="alert"'), 'NityaSevaView must surface honest storage warning when storage is unavailable');
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+  });
+
+  it('validates Saramrut storage schemas without resetting on initialization and reports write failures', () => {
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+
+    try {
+      // Valid saved state is preserved accurately
+      mem.setItem(SARAMRUT_STORAGE_KEYS.parayanMode, JSON.stringify('3day'));
+      mem.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([21, 1, 11]));
+      mem.setItem(SARAMRUT_STORAGE_KEYS.bookmark, JSON.stringify(7));
+      mem.setItem(
+        SARAMRUT_STORAGE_KEYS.lastRead,
+        JSON.stringify({ adhyayId: 5, scrollPercent: 64.4, updatedAt: '2026-12-16T00:00:00Z' })
+      );
+      mem.setItem(SARAMRUT_STORAGE_KEYS.prefs, JSON.stringify({ fontSize: 'xl', theme: 'night' }));
+
+      assert.equal(loadSaramrutParayanMode(), '3day');
+      assert.deepEqual(loadSaramrutCompletedAdhyays(), [1, 11, 21]);
+      assert.equal(loadSaramrutBookmark(), 7);
+      assert.deepEqual(loadSaramrutLastRead(), {
+        adhyayId: 5,
+        scrollPercent: 64,
+        updatedAt: '2026-12-16T00:00:00Z',
+      });
+      assert.deepEqual(loadSaramrutReaderPrefs(), { fontSize: 'xl', theme: 'night' });
+
+      // Malformed / out-of-range payloads fall back safely without overwriting keys on read
+      mem.setItem(SARAMRUT_STORAGE_KEYS.parayanMode, JSON.stringify('99day'));
+      mem.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([0, 22, -4, 'bad', 3, 3, 14]));
+      mem.setItem(SARAMRUT_STORAGE_KEYS.bookmark, JSON.stringify(99));
+      mem.setItem(SARAMRUT_STORAGE_KEYS.lastRead, '{broken-json');
+      mem.setItem(SARAMRUT_STORAGE_KEYS.prefs, JSON.stringify({ fontSize: 'giant', theme: 'sepia' }));
+
+      assert.equal(loadSaramrutParayanMode(), '7day');
+      assert.deepEqual(loadSaramrutCompletedAdhyays(), [3, 14]);
+      assert.equal(loadSaramrutBookmark(), null);
+      assert.equal(loadSaramrutLastRead(), null);
+      assert.deepEqual(loadSaramrutReaderPrefs(), { fontSize: 'md', theme: 'parchment' });
+      assert.equal(mem.getItem(SARAMRUT_STORAGE_KEYS.lastRead), '{broken-json', 'Read validation must not overwrite stored keys');
+
+      // Quota failure reports error accurately
+      (globalThis as Record<string, unknown>).localStorage = {
+        ...mem,
+        setItem() {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        },
+      };
+      const quotaWrite = saveSaramrutStorageValue(SARAMRUT_STORAGE_KEYS.completed, [1]);
+      assert.equal(quotaWrite.ok, false);
+      assert.equal(quotaWrite.errorType, 'quota');
+
+      // SaramrutView preserves valid saved state during SSR and uses post-mount change refs
+      (globalThis as Record<string, unknown>).localStorage = mem;
+      mem.setItem(SARAMRUT_STORAGE_KEYS.parayanMode, JSON.stringify('21day'));
+      mem.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([1, 2]));
+      mem.setItem(SARAMRUT_STORAGE_KEYS.bookmark, JSON.stringify(4));
+      (globalThis as Record<string, unknown>).window = { localStorage: mem };
+
+      const saramrutHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(SaramrutView))
+      );
+      assert.ok(saramrutHtml.includes('सारामृत') || saramrutHtml.includes('Saramrut'));
+
+      const saramrutSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SaramrutView.tsx'), 'utf8');
+      assert.ok(
+        saramrutSrc.includes('prevParayanModeRef') && saramrutSrc.includes('prevCompletedRef'),
+        'SaramrutView must guard useEffect writes against initial-mount overwrites'
+      );
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+  });
+
+  it('wires useDialogA11y safely into Darshan modal and Temple Gallery Lightbox without regressions', () => {
+    const muhuratSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MuhuratAndSevaMargView.tsx'), 'utf8');
+    assert.ok(muhuratSrc.includes("useDialogA11y"), 'MuhuratAndSevaMargView must use useDialogA11y');
+    assert.ok(muhuratSrc.includes('ref={darshanDialogRef}') && muhuratSrc.includes('ref={darshanCloseBtnRef}'));
+    assert.ok(muhuratSrc.includes('aria-modal="true"') && muhuratSrc.includes('tabIndex={-1}'));
+
+    const gallerySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TempleGalleryView.tsx'), 'utf8');
+    assert.ok(gallerySrc.includes("useDialogA11y"), 'TempleGalleryView must use useDialogA11y');
+    assert.ok(gallerySrc.includes('ref={lightboxDialogRef}') && gallerySrc.includes('ref={lightboxCloseBtnRef}'));
+    assert.ok(gallerySrc.includes("e.key === 'ArrowLeft'") && gallerySrc.includes("e.key === 'ArrowRight'"));
+    assert.ok(!gallerySrc.includes("e.key === 'Escape'"), 'TempleGalleryView must delegate Escape to useDialogA11y');
+    assert.ok(gallerySrc.includes('onTouchStart={handleTouchStart}') && gallerySrc.includes('onTouchEnd={handleTouchEnd}'));
+
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      const muhuratHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(MuhuratAndSevaMargView))
+      );
+      const galleryHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(TempleGalleryView))
+      );
+      assert.ok(muhuratHtml.length > 100 && galleryHtml.length > 100);
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
   });
 });
 

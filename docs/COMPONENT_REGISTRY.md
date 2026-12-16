@@ -38,9 +38,9 @@
 ### **SD-SAR-001** — सारामृत / Shree Swami Charitra Saramrut (`src/components/SaramrutView.tsx`)
 - **Hierarchy:** `AppContent` -> `activeTab === 'saramrut'` (lazy); modes: **Library & Parayan Home** & **Adhyay Reader**
 - **Lines:** Component L135–L1116 (`1117`). Storage sync L139–L190; Scroll restore & depth% L212–L299; Search L331–L357; **Reader View** (sticky bar, `Aa` popover, Ovis, Prev/Next) L362–L681; **Library View** (Resume/Bookmark L696–L765; 3/7/21-Day Parayan Tracker L768–L934; Search & 1–21 Quick Jump L937–L998; Adhyay List L1001–L1113).
-- **Hooks/Imports:** `useLanguage`, `useState`, `useEffect`, `useMemo`, `useRef`, `useCallback`; imports `data/saramrut` (`saramrutData.json`), `audioChime`.
-- **Persistence/API:** `localStorage` `swami_saramrut_{parayan_mode, completed_adhyays, bookmark, last_read, reader_prefs}`. No API.
-- **Blast Radius:** Reads/writes `#app-scroll-container`. **Issues:** `localStorage.setItem` calls at L169–L189 lack `try/catch` (**CONFIRMED**); iOS 40ms scroll restore **NOT VERIFIED**.
+- **Hooks/Imports:** `useLanguage`, `useState`, `useEffect`, `useMemo`, `useRef`, `useCallback`; imports `data/saramrut` (`saramrutData.json`), `audioChime`, `utils/saramrutStorage`.
+- **Persistence/API:** `localStorage` `swami_saramrut_{parayan_mode, completed_adhyays, bookmark, last_read, reader_prefs}` guarded via `saramrutStorage.ts` (strict validation, post-mount `prev*Ref` change-only sync preventing mount resets, bilingual `role="alert"` warning on write failure). No API.
+- **Blast Radius:** Reads/writes `#app-scroll-container`. **Issues:** Storage reads/writes resolved in `M02.01` (`PASS` in unit/SSR checks); iOS 40ms scroll restore **NOT VERIFIED**.
 
 ### **SD-SEVA-001** — नित्यसेवा / Daily Seva (`src/components/NityaSevaView.tsx`)
 - **Hierarchy:** `AppContent` -> `activeTab === 'nitya_seva'` (lazy). Sub-tabs (`activeTab`):
@@ -52,9 +52,9 @@
   - **SD-SEVA-AGN:** `🔥 अग्निहोत्र विधी` / `Agnihotra Vidhi` (L170, L633–L641)
   - **SD-SEVA-ATH:** `🙏 अथर्वशीर्ष` / `Atharvashirsha` (L171, L633–L641)
 - **Lines:** Component L37–L644 (`645`). Japa state & Tarak handlers L40–L172; Tab bar L177–L201.
-- **Hooks/Props/Imports:** `useLanguage`, `useNetworkStatus`, `useState`, `useEffect`, `useCallback`, `useRef`; props `onOpenOfflineVault?`; imports `NITYA_SEVA_DATA`, `audioChime`, `offlineMediaStore`, `OfflineMediaPlayer`, `StotraSangrahView`, `SwamiVideosView`.
-- **Persistence/API:** `localStorage` `'swami_total_malas'`, `'swami_current_japa_count'`; IDB `TARAK_MANTRA_MEDIA_ID`; YouTube embed `9f5E0fBuJdU`.
-- **Issues:** Bare `localStorage.getItem`/`setItem` at L43–L44, L137–L138, L151–L157 lack `try/catch` (**CONFIRMED**); iOS background chant audio **NOT VERIFIED**.
+- **Hooks/Props/Imports:** `useLanguage`, `useNetworkStatus`, `useState`, `useEffect`, `useCallback`, `useRef`; props `onOpenOfflineVault?`; imports `NITYA_SEVA_DATA`, `audioChime`, `japaStorage`, `offlineMediaStore`, `OfflineMediaPlayer`, `StotraSangrahView`, `SwamiVideosView`.
+- **Persistence/API:** `localStorage` `'swami_total_malas'`, `'swami_current_japa_count'` guarded via `japaStorage.ts` (strict non-negative integer parsing, quota/unavailable classification, honest reset-write feedback, `role="alert"` warning); IDB `TARAK_MANTRA_MEDIA_ID`; YouTube embed `9f5E0fBuJdU`.
+- **Issues:** Japa storage safety resolved in `M02.01` (`PASS` in unit/SSR checks); iOS background chant audio **NOT VERIFIED**.
 
 ### **SD-STO-001** — श्री स्तोत्र संग्रह / Shree Stotra Sangrah (`src/components/StotraSangrahView.tsx`)
 - **Hierarchy:** `SD-SEVA-001` -> `activeTab === 'stotra_sangrah'`
@@ -78,13 +78,13 @@
   - **SD-KEN-DEP:** `🌱 सेवा मार्ग १८ विभाग` (L410–L478)
 - **Lines:** Component L30–L545 (`546`). Imports `SHUBH_MUHURATS_2026`, `SEVA_DEPARTMENTS`, `GURUPITH_INFO`, `TempleGalleryView`.
 - **Persistence/API:** None (clipboard copy + external links to Maps, Instagram, Google Meet, `tel:`, `mailto:`).
-- **Issues:** Fullscreen Darshan Modal (L481–L543) lacks `useDialogA11y` (`Escape`, scroll lock, focus restore — **CONFIRMED**). Live Google Meet card includes `LIVE` status badge (**CONFIRMED**).
+- **Issues:** Fullscreen Darshan Modal now wired with `useDialogA11y` (`Escape`, scroll lock, focus capture/restore, localized close label — resolved in `M02.01`). Live Google Meet card includes `LIVE` status badge (**CONFIRMED**).
 
 ### **SD-GAL-001** — मंदिर दर्शन गॅलरी / Temple Gallery (`src/components/TempleGalleryView.tsx`)
 - **Hierarchy:** `SD-KEN-001` -> `activeSubTab === 'gallery'`
 - **Lines:** Component L66–L694 (`695`). Album fetch L94–L171; Touch-swipe stage L226–L446; 3/4-Col grid L449–L547; Direct Album card L550–L574; Fullscreen Lightbox Modal L577–L691.
 - **Persistence/API:** `localStorage` `'swami_temple_gallery_cache_v1'`; `GET /api/gallery/temple-photos`, `GET /api/gallery/download?index=N`; `lh3.googleusercontent.com/pw/...`.
-- **Issues:** Lightbox (L577–L691) handles `Escape`/arrows manually without `useDialogA11y` scroll lock/focus restore (**CONFIRMED**).
+- **Issues:** Lightbox now uses `useDialogA11y` for `Escape`, scroll lock, and focus capture/restoration while retaining `ArrowLeft`/`ArrowRight` navigation and touch swipe (`M02.01`); live interactive Lightbox runtime **NOT VERIFIED**.
 
 ---
 

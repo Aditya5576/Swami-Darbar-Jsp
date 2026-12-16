@@ -29,11 +29,13 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
 ## 2. Internal Module & State Ownership
 - **Contexts & Hooks:**
   - `src/context/LanguageContext.tsx`: owns `language` (`'mr' | 'en'`), consumed across almost all views/modals.
-  - `src/hooks/useDialogA11y.ts`: used by 7 modals (`DayDetailsModal`, `DattaJayantiPosterModal`, `SearchModal`, `NotificationModal`, `OfflineVaultModal`, `PWAInstallButton`, `WhatsNewModal`), **omitted** by `MuhuratAndSevaMargView` Darshan modal and `TempleGalleryView` Lightbox.
+  - `src/hooks/useDialogA11y.ts`: used by all 9 dialogs/modals (`DayDetailsModal`, `DattaJayantiPosterModal`, `SearchModal`, `NotificationModal`, `OfflineVaultModal`, `PWAInstallButton`, `WhatsNewModal`, `MuhuratAndSevaMargView` Darshan modal, `TempleGalleryView` Lightbox).
   - `src/hooks/useNetworkStatus.ts`: consumed by `OfflineIndicator`, `NityaSevaView`, `SwamiVideosView`, `TempleGalleryView`, `OfflineVaultModal`.
 - **Utilities (`src/utils/`):**
   - `calendarLogic.ts` -> `calendarMultiYear.ts` -> `data/calendar2026Data.ts` -> `data/dattaJayanti2026.ts`
   - `dayNotesStorage.ts` <- `CalendarView`, `DayDetailsModal`
+  - `japaStorage.ts` <- `NityaSevaView`
+  - `saramrutStorage.ts` <- `SaramrutView`
   - `stotraPrefsStorage.ts` <- `StotraSangrahView`
   - `audioChime.ts` (+ `chantAudioBase64.ts`) <- `NityaSevaView`, `SaramrutView`, `StotraSangrahView`, `SwamiVideosView`, `OfflineMediaPlayer`, `notificationService`
   - `notificationService.ts` <-> `public/sw-custom.js` (via `swami_notif_prefs_v1` IDB + `postMessage` / `MessageChannel`)
@@ -53,4 +55,4 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
   - `https://fonts.googleapis.com` / `fonts.gstatic.com` (`Baloo 2`, `Poppins`)
   - External outbound links: Instagram (`@swamisamarthjaysingpur`), Google Meet, Google Maps (`share.google` / `google.com/maps/dir`).
 - **Unused Package Status (Verified M01.03):** `motion` was removed cleanly via `bun remove motion` (updating `package.json` and `bun.lock`). `@google/genai` (`^2.4.0`, `package.json:20`), `.env.example:4` (`GEMINI_API_KEY`), and `metadata.json:6` (`MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`) are intentionally retained pending AI Studio platform compatibility verification (`0` imports in `src/`/`server.ts`).
-- **Public AI Studio Asset References (`M01.03`):** `public/assets/aistudio/` now contains ONLY the `2` active referenced images (`img_2912_1024_edcd846d.jpg` and `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg`); the `27` unreferenced uploads (`6.91 MiB`) are archived privately in `.aistudio/private-archive/assets/aistudio/`.
+- **Public AI Studio Asset & Repo Hygiene (`M01.03` / `M02.01`):** `public/assets/aistudio/` contains ONLY the `2` active referenced images (`img_2912_1024_edcd846d.jpg` and `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg`); the `27` unreferenced uploads (`6.91 MiB`) are archived privately in `.aistudio/private-archive/assets/aistudio/`. `public/test_crop.jpg` (`312,528 B`) has `0` source references and is excluded from Workbox precache via `vite.config.ts:62` (`globIgnores`), though still copied to `dist/test_crop.jpg` pending owner approval (`REQ-TECH-007`). `.gitignore` excludes `dev-dist/`, `.vite/`, `.aistudio/`, `private-archive/`, `*.tsbuildinfo`, `*.tar.gz`, and `*.sha256` while preserving `!.env.example`.
