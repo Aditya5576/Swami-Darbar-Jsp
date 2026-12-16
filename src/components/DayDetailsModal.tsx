@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { calculateRahuKaal, formatSunriseSunset } from '../utils/calendarLogic';
 import { readDayNote, saveDayNote, getDayNoteErrorMessage } from '../utils/dayNotesStorage';
+import { PERSONAL_DATA_RESTORED_EVENT } from '../utils/personalBackup';
 import { DATTA_JAYANTI_2026_INFO, getDattaJayantiScheduleByDate } from '../data/dattaJayanti2026';
 import { DattaJayantiPosterModal } from './DattaJayantiPosterModal';
 
@@ -48,6 +49,18 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
       setSaveError(null);
       setShowDattaPoster(false);
     }
+  }, [day]);
+
+  useEffect(() => {
+    if (!day || typeof window === 'undefined') return;
+    const reloadNote = () => {
+      const { note } = readDayNote(day.date);
+      setUserNote(note);
+      setIsSaved(false);
+      setSaveError(null);
+    };
+    window.addEventListener(PERSONAL_DATA_RESTORED_EVENT, reloadNote);
+    return () => window.removeEventListener(PERSONAL_DATA_RESTORED_EVENT, reloadNote);
   }, [day]);
 
   if (!day) return null;

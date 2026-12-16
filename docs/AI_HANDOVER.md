@@ -1,24 +1,26 @@
 # AI Handover & Change Control
 
-## 1. Current Baseline Status (Verified M02.01)
+## 1. Current Baseline Status (Verified M02.02-R2)
 - **Release:** `2.6.0` (`src/data/releaseNotes.ts:28`) | **Primary Platform:** Google AI Studio (development, native GitHub sync, publishing; Codex/Antigravity only when explicitly justified & approved)
-- **Workspace Checks (Verified 2026-12-16 post-M02.01, exit codes `0`):**
+- **Workspace Checks (Verified 2026-12-16 post-M02.02-R2, exit codes `0`):**
   - `npm run lint` (`tsc --noEmit`): **PASS** (`0` errors)
-  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`52/52` tests, `15` suites)
-  - `npm run build` (`vite build` v8.3.5 + `PWA v2.0.0 generateSW`): **PASS** (`1712` modules in `887ms`, `0` warnings, `dist/sw.js` + `dist/manifest.webmanifest` `theme_color: #7c2d12`, `44` precache entries / `4906.44 KiB`, `dist/` `5.27 MiB`)
-- **GitHub Synchronization (`M01.04`, Owner-Confirmed):** Synchronized directly to `main` via AI Studio native GitHub integration (`66` changed files, `1` new commit, `11` old screenshots removed); owner also created `backup/v2.4.2` & `sync/v2.6.0` branches and holds pre-/post-cleanup ZIPs. *(New remote commit SHA not queried locally; `.git` remains absent `NO_GIT_REPO`.)*
+  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`67/67` tests, `18` suites)
+  - `npm run build` (`vite build` v8.3.5 + `PWA v2.0.0 generateSW`): **PASS** (`1714` modules in `1.20s`, `0` warnings, `dist/sw.js` + `dist/manifest.webmanifest` `theme_color: #7c2d12`, `44` precache entries / `4969.68 KiB`, `dist/` `5,281,245 B` / `5.04 MiB`)
+- **GitHub Synchronization History & Pending Gate (Independently Verified):**
+  - `M01.04`: `9e04cb49e9f52c7d62df90e8ad58b80c92f9a130` (`66` changed files synced to `main`, `11` old screenshots removed); owner also created `backup/v2.4.2` & `sync/v2.6.0` branches and holds pre-/post-cleanup ZIPs.
+  - `M02.01`: `2f921041d9122b5ed1c525acd5d562505f6f479f` (remains current GitHub `main` HEAD). **`M02.02` + `M02.02-R1` + `M02.02-R2` GitHub synchronization remains pending owner review.** *(`.git` absent locally: `NO_GIT_REPO`.)*
 - **Flagged File (`src/components/StotraSangrahView.tsx`):** Verified unchanged (`801` lines, SHA-256 `67f9bc779df51edad95340f81b7649b5f701234c3b3c36c4d3a15d1c69a44398`); prior pre-M00.02 session edit origin remains **UNVERIFIED**.
-- **M02.01 Status (2026-12-16):** **COMPLETE.** Hardened Japa (`japaStorage.ts`, `NityaSevaView.tsx`) & Saramrut (`saramrutStorage.ts`, `SaramrutView.tsx`) storage; integrated `useDialogA11y` on Darshan modal (`MuhuratAndSevaMargView.tsx`) & Gallery lightbox (`TempleGalleryView.tsx`); updated `.gitignore`; documented unreferenced `public/test_crop.jpg` (`312,528 B`, untouched); added M02.01 regression tests (`52/52` PASS).
+- **M02.02–M02.02-R2 Status (2026-12-16):** **COMPLETE (Pending Owner Review & Sync).** Added device-local bilingual JSON backup/restore (`personalBackup.ts`, `PersonalBackupCard.tsx` in `OfflineVaultModal`, live state refresh in `App.tsx` & `DayDetailsModal.tsx`), resolved all M02.02-R1 safety gaps (`5 MiB` parity, self-validated export, `0`/null/`[]` & cross-mode Parayan `preserve` fixes, TOCTOU conflict re-check), and completed M02.02-R2 mandatory pre-restore recovery download + explicit save confirmation gate (`recovery_required`/`recovery_stale`, snapshot regeneration on change, snapshot retained across download initiation, skipped for genuinely empty personal storage), alongside `public/test_crop.jpg` archiving, IDB vault hardening, and dynamic `getAnnualEkadashiCount(year)`.
 - **Unverified Outside This Container (`UNVERIFIED`):**
-  - Headless/desktop browser runtime (live `/api/*` scrapes, interactive SW updates, Cache Storage).
-  - Real-device iOS Safari standalone PWA & Android Chrome runtime behavior.
+  - Headless/desktop browser runtime (live `/api/*` scrapes, interactive SW updates, Cache Storage, file upload/download dialogs).
+  - Real-device iOS Safari standalone PWA & Android Chrome runtime behavior (Safari ITP/storage eviction, `blob:` playback).
   - Live deployed production app vs this workspace `dist/`.
 
 ## 2. High-Risk Blast Radius Areas
-1. **User Persistence Keys (`docs/STORAGE_AND_API_AUDIT.md`):** Never alter `swami_note_*`, `swami_saramrut_*`, `swami_total_malas`, `swami_current_japa_count`, `swami_daily_notif_settings`, `swami_offline_vault_v1`, or `swami_notif_prefs_v1`.
+1. **User Persistence Keys (`docs/STORAGE_AND_API_AUDIT.md`):** Never alter any `localStorage`, `sessionStorage`, or `IndexedDB` key (`swami_note_*`, `swami_saramrut_*`, `swami_total_malas`, `swami_current_japa_count`, `swami_stotra_reader_prefs_v1`, `swami_daily_notif_settings`, `swami_offline_*`, `swami_offline_vault_v1`, `swami_notif_prefs_v1`, etc.). Keep the **Personal Backup Allowlist** (notes, Japa, Saramrut, Stotra reader prefs ONLY) strictly separated from excluded app settings, caches, and IDB media blobs, preserving self-validated export (`<= 5 MiB`), mandatory pre-restore recovery download + confirmation gate (`recovery_required`, `recovery_stale`, `snapshot_failed`), `conflict_changed` check, `preserve` default, and rollback in `personalBackup.ts`.
 2. **Flex App-Shell (`src/App.tsx`, `src/index.css`):** `#app-shell`, `#app-top-header`, `#app-scroll-container`, `#app-bottom-nav`, and `useDialogA11y` scroll locking are tightly coupled. Any change to container IDs or `overflow` rules risks iOS mid-scroll nav detachment or sticky toolbar glitches.
 3. **2026 vs 2027+ Calendar Boundary (`src/data/calendar2026Data.ts`, `src/utils/calendarMultiYear.ts`):** Do not modify or fabricate religious calendar data (`tithi`, `nakshatra`, `festivals`, `dattaJayanti2026.ts`) without verified temple data.
-4. **Offline Precache Contract (`src/utils/offlineMediaStore.ts`, `public/sw-custom.js`, `vite.config.ts`):** Keep `img_2912_1024_edcd846d.jpg` and `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg` (until poster path migrates cleanly) synced across `CORE_CALENDAR_PRECACHE_URLS` and `globPatterns`.
+4. **Offline Precache Contract (`src/utils/offlineMediaStore.ts`, `public/sw-custom.js`, `vite.config.ts`):** `CORE_CALENDAR_PRECACHE_URLS` contains **`7` entries** (`'/'` + `6` core calendar/splash/poster/icon assets), `prepareOfflineSevaApp` `coreUrls` caches `6` URLs (incl. `/assets/aistudio/img_2912_1024_edcd846d.jpg`), and Workbox `globPatterns` precaches all `44` build assets including both active `public/assets/aistudio/` images (`img_2912_1024_edcd846d.jpg` and `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg`). Keep all three surfaces synced.
 5. **Seva & Kendra Scope Freeze:** Do not redesign Seva (`SD-SEVA-*`) or Kendra (`SD-KEN-*`) during owner requirement gathering (`docs/REQUIREMENTS_REGISTER.md`, Dec 16–21, 2026).
 
 ## 3. Outgoing / Incoming Handover Gate

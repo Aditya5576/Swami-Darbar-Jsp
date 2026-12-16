@@ -13,7 +13,24 @@ import {
   DATTA_JAYANTI_2026_DAYS,
   DATTA_JAYANTI_2026_INFO,
 } from '../data/dattaJayanti2026';
+import { toMarathiDigits } from '../data/saramrut';
 import { DattaJayantiPosterModal } from './DattaJayantiPosterModal';
+
+export function isEkadashiEventDay(d: DayData): boolean {
+  return d.isEkadashi || d.festivals.some(f => f.category === 'ekadashi');
+}
+
+export function getAnnualEkadashiCount(year: number): number {
+  let count = 0;
+  for (let m = 1; m <= 12; m++) {
+    for (const d of getMonthDays(m, year)) {
+      if (isEkadashiEventDay(d)) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
 
 interface FestivalsViewProps {
   currentYear?: number;
@@ -67,12 +84,14 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
   const filteredDays = allDaysWithEvents.filter(d => {
     if (activeFilter === 'all') return true;
     if (activeFilter === 'swami') return d.isSwamiSpecial || d.festivals.some(f => f.category === 'swami');
-    if (activeFilter === 'ekadashi') return d.isEkadashi || d.festivals.some(f => f.category === 'ekadashi');
+    if (activeFilter === 'ekadashi') return isEkadashiEventDay(d);
     if (activeFilter === 'sankashti') return d.isSankashti || d.festivals.some(f => f.category === 'sankashti');
     if (activeFilter === 'pournima_amavasya') return d.isPournima || d.isAmavasya;
     if (activeFilter === 'gurupushya') return d.isGuruPushya || d.festivals.some(f => f.category === 'gurupushya');
     return true;
   });
+
+  const ekadashiCount = allDaysWithEvents.filter(isEkadashiEventDay).length;
 
   return (
     <div className="space-y-3 sm:space-y-4 max-w-full">
@@ -144,7 +163,10 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
           {[
             { id: 'all', label: t('allFestivals') },
             { id: 'swami', label: t('swamiSpecialFilter') },
-            { id: 'ekadashi', label: t('ekadashiFilter') },
+            {
+              id: 'ekadashi',
+              label: `${t('ekadashiFilter')} (${language === 'mr' ? toMarathiDigits(ekadashiCount) : ekadashiCount})`,
+            },
             { id: 'sankashti', label: t('sankashtiFilter') },
             { id: 'pournima_amavasya', label: t('pournimaAmavasyaFilter') },
             { id: 'gurupushya', label: t('guruPushyaFilter') },

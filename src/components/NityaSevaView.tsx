@@ -9,6 +9,7 @@ import { OfflineMediaPlayer } from './OfflineMediaPlayer';
 import {
   OfflineMediaRecord,
   TARAK_MANTRA_MEDIA_ID,
+  formatOfflineVaultError,
   getOfflineMedia,
   saveOfflineMedia,
   subscribeVaultChanges,
@@ -106,9 +107,9 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
           : 'Tarak Mantra saved to Offline Vault! Ready without internet.'
       );
       window.setTimeout(() => setTarakSaveFeedback(null), 4000);
-    } catch {
-      setTarakSaveFeedback(language === 'mr' ? 'फाईल सेव्ह करता आली नाही.' : 'Could not save file.');
-      window.setTimeout(() => setTarakSaveFeedback(null), 3500);
+    } catch (err) {
+      setTarakSaveFeedback(formatOfflineVaultError(err, language));
+      window.setTimeout(() => setTarakSaveFeedback(null), 5000);
     } finally {
       if (tarakFileInputRef.current) tarakFileInputRef.current.value = '';
     }

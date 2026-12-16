@@ -22,6 +22,7 @@ import {
 } from './data/releaseNotes';
 import { MapPin, ChevronRight } from 'lucide-react';
 import { GURUPITH_INFO } from './data/calendar2026Data';
+import { PERSONAL_DATA_RESTORED_EVENT } from './utils/personalBackup';
 
 // Tab index order drives crisp directional slide+fade transitions between tabs
 const TAB_ORDER: Record<MainTabType, number> = {
@@ -118,7 +119,17 @@ function AppContent() {
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isOfflineVaultOpen, setIsOfflineVaultOpen] = useState(false);
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
+  const [storageRevision, setStorageRevision] = useState(0);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleDataRestored = () => {
+      setStorageRevision(rev => rev + 1);
+    };
+    window.addEventListener(PERSONAL_DATA_RESTORED_EVENT, handleDataRestored);
+    return () => window.removeEventListener(PERSONAL_DATA_RESTORED_EVENT, handleDataRestored);
+  }, []);
 
   const scrollAppToTop = useCallback((behavior: ScrollBehavior = 'smooth') => {
     const container = scrollContainerRef.current;
@@ -382,6 +393,7 @@ function AppContent() {
           {/* Tab 1: Calendar View (Eager for instant startup) */}
           {activeTab === 'calendar' && (
             <CalendarView
+              key={`cal-${storageRevision}`}
               currentYear={currentYear}
               currentMonth={currentMonth}
               onChangeYear={setCurrentYear}
@@ -401,10 +413,13 @@ function AppContent() {
               />
             )}
 
-            {activeTab === 'saramrut' && <SaramrutView />}
+            {activeTab === 'saramrut' && <SaramrutView key={`saramrut-${storageRevision}`} />}
 
             {activeTab === 'nitya_seva' && (
-              <NityaSevaView onOpenOfflineVault={() => setIsOfflineVaultOpen(true)} />
+              <NityaSevaView
+                key={`seva-${storageRevision}`}
+                onOpenOfflineVault={() => setIsOfflineVaultOpen(true)}
+              />
             )}
 
             {activeTab === 'muhurat_info' && <MuhuratAndSevaMargView />}

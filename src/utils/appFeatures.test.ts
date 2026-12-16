@@ -63,6 +63,12 @@ import {
   CALENDAR_PRECACHE_CACHE_NAME,
   CALENDAR_PRECACHE_SNAPSHOT_URL,
   CORE_CALENDAR_PRECACHE_URLS,
+  OfflineVaultError,
+  classifyOfflineVaultError,
+  formatOfflineVaultError,
+  getVaultStorageSummary,
+  saveOfflineMedia,
+  deleteOfflineMedia,
 } from './offlineMediaStore';
 import {
   JAPA_COUNT_KEY,
@@ -81,13 +87,30 @@ import {
   loadSaramrutReaderPrefs,
   saveSaramrutStorageValue,
 } from './saramrutStorage';
+import {
+  BACKUP_FORMAT_ID,
+  BACKUP_SCHEMA_VERSION,
+  MAX_BACKUP_FILE_BYTES,
+  buildPreRestoreRecoveryFilename,
+  clearLastPreRestoreSnapshot,
+  exportPersonalBackup,
+  getLastPreRestoreSnapshot,
+  inspectBackupConflicts,
+  isBackupStorageAvailable,
+  parseAndValidateBackupJson,
+  preparePreRestoreRecoverySnapshot,
+  restorePersonalBackup,
+  PERSONAL_DATA_RESTORED_EVENT,
+} from './personalBackup';
+import { PersonalBackupCard } from '../components/PersonalBackupCard';
 
 import { LanguageProvider } from '../context/LanguageContext';
 import App from '../App';
 import { Header } from '../components/Header';
 import { BottomNav } from '../components/BottomNav';
 import { CalendarView } from '../components/CalendarView';
-import { FestivalsView } from '../components/FestivalsView';
+import { FestivalsView, getAnnualEkadashiCount } from '../components/FestivalsView';
+import { OfflineMediaPlayer } from '../components/OfflineMediaPlayer';
 import { SaramrutView } from '../components/SaramrutView';
 import { NityaSevaView } from '../components/NityaSevaView';
 import { SwamiVideosView } from '../components/SwamiVideosView';
@@ -2766,6 +2789,1087 @@ describe('M02.01 Reliability, Storage Safety & Modal Accessibility', () => {
     }
   });
 });
+
+// ============================================================================
+// 16. M02.02 USER DATA PROTECTION: BACKUP/RESTORE, OFFLINE VAULT & EKADASHI
+// ============================================================================
+describe('M02.02 Personal Backup/Restore, Offline Vault Safety & Dynamic Ekadashi Count', () => {
+  it('exports only explicitly allowlisted personal records and restores cleanly via round-trip', () => {
+    const sourceStore = createMemoryStorage();
+    sourceStore.setItem(JAPA_COUNT_KEY, '54');
+    sourceStore.setItem(TOTAL_MALAS_KEY, '11');
+    sourceStore.setItem(SARAMRUT_STORAGE_KEYS.parayanMode, JSON.stringify('3day'));
+    sourceStore.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([1, 2, 7]));
+    sourceStore.setItem(SARAMRUT_STORAGE_KEYS.bookmark, JSON.stringify(7));
+    sourceStore.setItem(
+      SARAMRUT_STORAGE_KEYS.lastRead,
+      JSON.stringify({ adhyayId: 8, scrollPercent: 45, updatedAt: '2026-12-16T08:00:00.000Z' })
+    );
+    sourceStore.setItem(SARAMRUT_STORAGE_KEYS.prefs, JSON.stringify({ fontSize: 'lg', theme: 'night' }));
+    sourceStore.setItem('swami_stotra_reader_prefs_v1', JSON.stringify({ fontSize: 'xl', theme: 'light' }));
+    sourceStore.setItem('swami_note_2026-12-23', 'दत्त जयंती पारायण संकल्प');
+    sourceStore.setItem('swami_note_2026-12-24', 'अवतरण दिवस');
+
+    // Non-personal/internal caches and fake secret-like keys that MUST NEVER enter backup
+    sourceStore.setItem('swami_kumudini_videos_cache_v1', JSON.stringify([{ videoId: 'abc' }]));
+    sourceStore.setItem('swami_temple_gallery_cache_v1', JSON.stringify([{ url: 'https://lh3.googleusercontent.com/pw/x' }]));
+    sourceStore.setItem('swami_daily_notif_settings', JSON.stringify({ enabled: true, time: '06:00' }));
+    sourceStore.setItem('GEMINI_API_KEY', 'should-never-export');
+    sourceStore.setItem('swami_offline_seva_prepared_at', '2026-12-16T00:00:00.000Z');
+    sourceStore.setItem('swami_app_lang', 'mr');
+
+    const exported = exportPersonalBackup(sourceStore);
+    assert.equal(exported.ok, true);
+    if (!exported.ok) return;
+
+    assert.equal(exported.payload.format, BACKUP_FORMAT_ID);
+    assert.equal(exported.payload.version, BACKUP_SCHEMA_VERSION);
+    assert.ok(!Number.isNaN(Date.parse(exported.payload.exportedAt)));
+    assert.equal(exported.counts.notesCount, 2);
+    assert.equal(exported.counts.totalMalas, 11);
+    assert.equal(exported.counts.japaCount, 54);
+    assert.equal(exported.counts.saramrutCompletedCount, 3);
+
+    // Explicitly exclude internal caches, notifications, and secret keys
+    assert.ok(!exported.json.includes('swami_kumudini_videos_cache_v1'));
+    assert.ok(!exported.json.includes('swami_temple_gallery_cache_v1'));
+    assert.ok(!exported.json.includes('swami_daily_notif_settings'));
+    assert.ok(!exported.json.includes('should-never-export'));
+    assert.ok(!exported.json.includes('swami_offline_seva_prepared_at'));
+
+    // Round-trip parse & restore into fresh storage
+    const parsed = parseAndValidateBackupJson(exported.json);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+
+    const targetStore = createMemoryStorage();
+    const preview = inspectBackupConflicts(parsed.payload, targetStore);
+    assert.equal(preview.conflicts.totalConflictsCount, 0);
+    assert.equal(preview.additions.newNoteDatesCount, 2);
+
+    const restoreRes = restorePersonalBackup(parsed.payload, { conflictStrategy: 'preserve' }, targetStore);
+    assert.equal(restoreRes.ok, true);
+    assert.equal(targetStore.getItem(JAPA_COUNT_KEY), '54');
+    assert.equal(targetStore.getItem(TOTAL_MALAS_KEY), '11');
+    assert.deepEqual(JSON.parse(targetStore.getItem(SARAMRUT_STORAGE_KEYS.completed)!), [1, 2, 7]);
+    assert.equal(targetStore.getItem('swami_note_2026-12-23'), 'दत्त जयंती पारायण संकल्प');
+    assert.equal(targetStore.getItem('swami_note_2026-12-24'), 'अवतरण दिवस');
+    assert.equal(
+      targetStore.getItem('swami_stotra_reader_prefs_v1'),
+      JSON.stringify({ fontSize: 'xl', theme: 'light' })
+    );
+  });
+
+  it('rejects empty, oversized, unsupported version, malformed JSON, prototype-pollution keys, and bad dates without mutating storage', () => {
+    const emptyRes = parseAndValidateBackupJson('   ', 3);
+    assert.equal(emptyRes.ok, false);
+    if (!emptyRes.ok) assert.equal(emptyRes.code, 'empty_file');
+
+    const oversizeRes = parseAndValidateBackupJson('{}', MAX_BACKUP_FILE_BYTES + 1);
+    assert.equal(oversizeRes.ok, false);
+    if (!oversizeRes.ok) assert.equal(oversizeRes.code, 'file_too_large');
+
+    const badJsonRes = parseAndValidateBackupJson('{broken-json');
+    assert.equal(badJsonRes.ok, false);
+    if (!badJsonRes.ok) assert.equal(badJsonRes.code, 'invalid_json');
+
+    const unsupportedVersion = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: 99,
+        exportedAt: '2026-12-16T08:00:00Z',
+        appVersion: '2.6.0',
+        data: { japa: { currentCount: 1, totalMalas: 0 } },
+      })
+    );
+    assert.equal(unsupportedVersion.ok, false);
+    if (!unsupportedVersion.ok) assert.equal(unsupportedVersion.code, 'unsupported_version');
+
+    const protoPollution = parseAndValidateBackupJson(
+      '{"format":"swami-darbar-personal-backup","version":1,"exportedAt":"2026-12-16T08:00:00Z","appVersion":"2.6.0","data":{"__proto__":{"polluted":true},"notes":{"2026-12-16":"ok"}}}'
+    );
+    assert.equal(protoPollution.ok, false);
+
+    const badDate = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: 1,
+        exportedAt: '2026-12-16T08:00:00Z',
+        appVersion: '2.6.0',
+        data: { notes: { '2026-02-30': 'Impossible calendar date' } },
+      })
+    );
+    assert.equal(badDate.ok, false);
+
+    const outOfRangeJapa = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: 1,
+        exportedAt: '2026-12-16T08:00:00Z',
+        appVersion: '2.6.0',
+        data: { japa: { currentCount: 108, totalMalas: 0 } },
+      })
+    );
+    assert.equal(outOfRangeJapa.ok, false);
+  });
+
+  it('preserves existing progress and notes by default, supports explicit replacement, and rolls back on partial write failure', () => {
+    const store = createMemoryStorage();
+    store.setItem(JAPA_COUNT_KEY, '33');
+    store.setItem(TOTAL_MALAS_KEY, '9');
+    store.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([1, 5]));
+    store.setItem(SARAMRUT_STORAGE_KEYS.bookmark, JSON.stringify(5));
+    store.setItem('swami_note_2026-12-16', 'Existing local note stays');
+    store.setItem('swami_note_2026-12-20', 'Unmentioned local note never wiped');
+    store.setItem('swami_unrelated_setting', 'must-not-clear');
+
+    const backupJson = JSON.stringify({
+      format: BACKUP_FORMAT_ID,
+      version: 1,
+      exportedAt: '2026-12-16T08:00:00Z',
+      appVersion: '2.6.0',
+      data: {
+        japa: { currentCount: 10, totalMalas: 2 },
+        saramrut: {
+          completedAdhyays: [2, 5, 9],
+          bookmark: 9,
+        },
+        notes: {
+          '2026-12-16': 'Incoming conflicting note',
+          '2026-12-23': 'New Datta Jayanti note',
+        },
+      },
+    });
+    const parsed = parseAndValidateBackupJson(backupJson);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+
+    const preview = inspectBackupConflicts(parsed.payload, store);
+    assert.equal(preview.conflicts.japa, true);
+    assert.equal(preview.conflicts.saramrut, true);
+    assert.deepEqual(preview.conflicts.noteDates, ['2026-12-16']);
+    assert.equal(preview.additions.newNoteDatesCount, 1);
+
+    // 1. Default preserve strategy keeps conflicting existing records & adds new ones conservatively
+    const preserveRes = restorePersonalBackup(
+      parsed.payload,
+      { conflictStrategy: 'preserve', recoveryConfirmed: true },
+      store
+    );
+    assert.equal(preserveRes.ok, true);
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '33');
+    assert.equal(store.getItem(TOTAL_MALAS_KEY), '9');
+    assert.deepEqual(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.completed)!), [1, 2, 5, 9]);
+    assert.equal(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.bookmark)!), 5);
+    assert.equal(store.getItem('swami_note_2026-12-16'), 'Existing local note stays');
+    assert.equal(store.getItem('swami_note_2026-12-23'), 'New Datta Jayanti note');
+    assert.equal(store.getItem('swami_note_2026-12-20'), 'Unmentioned local note never wiped');
+    assert.equal(store.getItem('swami_unrelated_setting'), 'must-not-clear');
+
+    // 2. Partial write failure triggers automatic rollback and returns pre-restore safety JSON
+    const failingStore: typeof store = {
+      get length() {
+        return store.length;
+      },
+      key(i: number) {
+        return store.key(i);
+      },
+      getItem(k: string) {
+        return store.getItem(k);
+      },
+      removeItem(k: string) {
+        store.removeItem(k);
+      },
+      clear() {
+        throw new Error('clear() must never be called');
+      },
+      setItem(k: string, v: string) {
+        if (k === 'swami_note_2026-12-16') {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        store.setItem(k, v);
+      },
+    };
+
+    const failedReplace = restorePersonalBackup(
+      parsed.payload,
+      { conflictStrategy: 'replace', recoveryConfirmed: true },
+      failingStore
+    );
+    assert.equal(failedReplace.ok, false);
+    if (!failedReplace.ok) {
+      assert.equal(failedReplace.errorType, 'quota');
+      assert.equal(failedReplace.rolledBack, true);
+      assert.deepEqual(failedReplace.rollbackFailedKeys, []);
+      assert.ok(failedReplace.preRestoreJson && failedReplace.preRestoreJson.includes('Existing local note stays'));
+    }
+    // Verify Japa/Saramrut writes attempted before failure were rolled back exactly
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '33');
+    assert.equal(store.getItem(TOTAL_MALAS_KEY), '9');
+    assert.deepEqual(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.completed)!), [1, 2, 5, 9]);
+    assert.equal(store.getItem('swami_note_2026-12-16'), 'Existing local note stays');
+
+    // 3. Explicit replace strategy updates conflicting keys while keeping unrelated notes intact
+    const replaceRes = restorePersonalBackup(
+      parsed.payload,
+      { conflictStrategy: 'replace', recoveryConfirmed: true },
+      store
+    );
+    assert.equal(replaceRes.ok, true);
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '10');
+    assert.equal(store.getItem(TOTAL_MALAS_KEY), '2');
+    assert.deepEqual(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.completed)!), [2, 5, 9]);
+    assert.equal(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.bookmark)!), 9);
+    assert.equal(store.getItem('swami_note_2026-12-16'), 'Incoming conflicting note');
+    assert.equal(store.getItem('swami_note_2026-12-20'), 'Unmentioned local note never wiped');
+  });
+
+  it('handles Offline Vault quota errors, unavailable IndexedDB, and approximate storage estimates without deleting saved media', async () => {
+    const quotaErr = classifyOfflineVaultError(
+      Object.assign(new Error('Disk full'), { name: 'QuotaExceededError' })
+    );
+    assert.equal(quotaErr.code, 'quota');
+    assert.ok(formatOfflineVaultError(quotaErr, 'mr').includes('स्टोरेज भरले'));
+    assert.ok(formatOfflineVaultError(quotaErr, 'en').includes('untouched'));
+
+    const idbErr = classifyOfflineVaultError(new Error('IndexedDB is not supported'));
+    assert.equal(idbErr.code, 'idb_unavailable');
+    assert.ok(formatOfflineVaultError(idbErr, 'mr').includes('IndexedDB'));
+
+    const origIndexedDB = (globalThis as Record<string, unknown>).indexedDB;
+    const origNavigator = (globalThis as Record<string, unknown>).navigator;
+
+    try {
+      const existingKeys = new Set<string>(['existing_bhajan_1']);
+      let deleteCalled = false;
+
+      const fakeDb = {
+        objectStoreNames: { contains: () => true },
+        close() {},
+        transaction(_storeName: string, mode: string) {
+          const tx: Record<string, unknown> = {
+            error: null,
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            objectStore() {
+              return {
+                put() {
+                  const err = Object.assign(new Error('QuotaExceededError'), {
+                    name: 'QuotaExceededError',
+                  });
+                  tx.error = err;
+                  queueMicrotask(() => {
+                    if (typeof tx.onabort === 'function') {
+                      (tx.onabort as () => void)();
+                    }
+                  });
+                  return { error: err };
+                },
+                delete() {
+                  deleteCalled = true;
+                  return {};
+                },
+                openCursor() {
+                  const req: Record<string, unknown> = { result: null, onsuccess: null, onerror: null };
+                  queueMicrotask(() => {
+                    if (typeof req.onsuccess === 'function') {
+                      (req.onsuccess as () => void)();
+                    }
+                  });
+                  return req;
+                },
+              };
+            },
+          };
+          assert.ok(mode === 'readwrite' || mode === 'readonly');
+          return tx;
+        },
+      };
+
+      (globalThis as Record<string, unknown>).indexedDB = {
+        open() {
+          const req: Record<string, unknown> = {
+            result: fakeDb,
+            onsuccess: null,
+            onerror: null,
+            onupgradeneeded: null,
+            onblocked: null,
+          };
+          queueMicrotask(() => {
+            if (typeof req.onsuccess === 'function') {
+              (req.onsuccess as () => void)();
+            }
+          });
+          return req;
+        },
+      };
+
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          storage: {
+            async estimate() {
+              return { usage: 40_000_000, quota: 50_000_000 };
+            },
+            async persisted() {
+              return true;
+            },
+          },
+        },
+      });
+
+      const summary = await getVaultStorageSummary();
+      assert.equal(summary.idbAvailable, true);
+      assert.equal(summary.estimateIsApproximate, true);
+      assert.equal(summary.browserAvailableBytes, 10_000_000);
+      assert.equal(summary.isPersisted, true);
+
+      const testFile = new File([new Uint8Array(1024)], 'bhajan.mp3', { type: 'audio/mpeg' });
+      await assert.rejects(
+        () => saveOfflineMedia('new_bhajan', 'Test Bhajan', testFile),
+        (err: unknown) => err instanceof OfflineVaultError && err.code === 'quota'
+      );
+      assert.equal(deleteCalled, false, 'Failed save must never delete existing saved media automatically');
+      assert.equal(existingKeys.has('existing_bhajan_1'), true);
+      assert.equal(typeof deleteOfflineMedia, 'function');
+    } finally {
+      (globalThis as Record<string, unknown>).indexedDB = origIndexedDB;
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: origNavigator,
+      });
+    }
+
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      const vaultHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(OfflineVaultModal, { isOpen: true, onClose: () => {} })
+        )
+      );
+      assert.ok(vaultHtml.includes('वैयक्तिक डेटा बॅकअप व रिस्टोर') || vaultHtml.includes('Personal Data Backup'));
+
+      const playerBadBlobHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(OfflineMediaPlayer, {
+            record: {
+              mediaId: 'x',
+              title: 'Test',
+              fileName: 'test.mp3',
+              mimeType: 'audio/mpeg',
+              mediaKind: 'audio',
+              sizeBytes: 0,
+              savedAt: '2026-12-16T00:00:00Z',
+              blob: new Blob([]),
+            },
+            playLabel: 'Play',
+            pauseLabel: 'Pause',
+          })
+        )
+      );
+      assert.ok(playerBadBlobHtml.length > 0);
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSrc.includes('PERSONAL_DATA_RESTORED_EVENT'));
+    assert.ok(appSrc.includes('storageRevision'));
+  });
+
+  it('derives annual Ekadashi count dynamically from selected year across supported years 2025–2030', () => {
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+
+    try {
+      for (const year of SUPPORTED_YEARS) {
+        const expectedCount = getAnnualEkadashiCount(year);
+        assert.ok(expectedCount >= 24 && expectedCount <= 26, `Unexpected Ekadashi count ${expectedCount} for ${year}`);
+
+        for (const lang of ['mr', 'en'] as const) {
+          mem.setItem('swami_app_lang', lang);
+          const html = renderToStaticMarkup(
+            React.createElement(
+              LanguageProvider,
+              null,
+              React.createElement(FestivalsView, {
+                currentYear: year,
+                onSelectDay: () => {},
+              })
+            )
+          );
+          if (lang === 'en') {
+            assert.ok(
+              html.includes(`Ekadashi (${expectedCount})`),
+              `FestivalsView EN must render dynamic Ekadashi (${expectedCount}) for ${year}`
+            );
+          } else {
+            assert.ok(
+              html.includes('एकादशी ('),
+              `FestivalsView MR must render dynamic Ekadashi count for ${year}`
+            );
+          }
+        }
+      }
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+  });
+});
+
+describe('M02.02-R1 Backup Safety Corrections & Regression Suite', () => {
+  it('enforces export/import compatibility at value and size boundaries without silent truncation', () => {
+    const boundaryStore = createMemoryStorage();
+    const longNote = 'स्वामी '.repeat(2500); // > 15,000 chars
+    boundaryStore.setItem(JAPA_COUNT_KEY, '107');
+    boundaryStore.setItem(TOTAL_MALAS_KEY, '1500000');
+    boundaryStore.setItem('swami_note_2026-12-23', longNote);
+
+    const exportedOk = exportPersonalBackup(boundaryStore);
+    assert.equal(exportedOk.ok, true);
+    if (exportedOk.ok) {
+      const parsedOk = parseAndValidateBackupJson(exportedOk.json);
+      assert.equal(parsedOk.ok, true);
+      if (parsedOk.ok) {
+        assert.equal(parsedOk.payload.data.japa?.totalMalas, 1500000);
+        assert.equal(parsedOk.payload.data.notes?.['2026-12-23'], longNote);
+      }
+    }
+
+    const oversizeStore = createMemoryStorage();
+    oversizeStore.setItem('swami_note_2026-12-24', 'A'.repeat(MAX_BACKUP_FILE_BYTES + 1024));
+    const exportedTooBig = exportPersonalBackup(oversizeStore);
+    assert.equal(exportedTooBig.ok, false);
+    if (!exportedTooBig.ok) {
+      assert.equal(exportedTooBig.errorType, 'validation');
+      assert.equal(exportedTooBig.validationCode, 'file_too_large');
+    }
+
+    const emptyStore = createMemoryStorage();
+    emptyStore.setItem('swami_daily_notif_settings', '{"enabled":true}');
+    const exportedEmpty = exportPersonalBackup(emptyStore);
+    assert.equal(exportedEmpty.ok, false);
+    if (!exportedEmpty.ok) {
+      assert.equal(exportedEmpty.errorType, 'empty');
+    }
+  });
+
+  it('aborts restore BEFORE any mutation when mandatory pre-restore safety snapshot fails or storage reads fail', () => {
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:00:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          japa: { currentCount: 21, totalMalas: 3 },
+          notes: { '2026-12-23': 'Incoming note' },
+        },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const backing = new Map<string, string>([
+      ['swami_note_2026-12-16', 'X'.repeat(MAX_BACKUP_FILE_BYTES + 2048)],
+    ]);
+    let writeCount = 0;
+    const oversizeTargetStore = {
+      get length() {
+        return backing.size;
+      },
+      key(i: number) {
+        return Array.from(backing.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return backing.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        writeCount++;
+        backing.set(k, v);
+      },
+      removeItem(k: string) {
+        writeCount++;
+        backing.delete(k);
+      },
+    };
+
+    const abortedRes = restorePersonalBackup(
+      incoming.payload,
+      { conflictStrategy: 'preserve' },
+      oversizeTargetStore
+    );
+    assert.equal(abortedRes.ok, false);
+    if (!abortedRes.ok) {
+      assert.equal(abortedRes.errorType, 'snapshot_failed');
+      assert.equal(abortedRes.rolledBack, true);
+    }
+    assert.equal(writeCount, 0, 'Snapshot failure must abort before any storage write');
+    assert.equal(backing.get(JAPA_COUNT_KEY), undefined);
+
+    const throwingReadStore = {
+      get length(): number {
+        throw Object.assign(new Error('Blocked'), { name: 'SecurityError' });
+      },
+      key(): string | null {
+        return null;
+      },
+      getItem(): string | null {
+        throw Object.assign(new Error('Blocked'), { name: 'SecurityError' });
+      },
+      setItem(): void {
+        writeCount++;
+      },
+      removeItem(): void {
+        writeCount++;
+      },
+    };
+    assert.equal(isBackupStorageAvailable(throwingReadStore), false);
+    const previewErr = inspectBackupConflicts(incoming.payload, throwingReadStore);
+    assert.equal(previewErr.storageAvailable, false);
+    assert.equal(previewErr.inspectionError, 'unavailable');
+
+    const restoreErr = restorePersonalBackup(incoming.payload, {}, throwingReadStore);
+    assert.equal(restoreErr.ok, false);
+    if (!restoreErr.ok) {
+      assert.equal(restoreErr.errorType, 'unavailable');
+    }
+    assert.equal(writeCount, 0);
+  });
+
+  it('handles partial writes, rollback failures, and retains pre-restore safety snapshot outside React state', () => {
+    clearLastPreRestoreSnapshot();
+    const backing = new Map<string, string>([
+      [JAPA_COUNT_KEY, '12'],
+      [TOTAL_MALAS_KEY, '2'],
+      ['swami_unrelated_cache', 'keep-untouched'],
+    ]);
+
+    const partialFailStore = {
+      get length() {
+        return backing.size;
+      },
+      key(i: number) {
+        return Array.from(backing.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return backing.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        if (k === 'swami_note_2026-12-23') {
+          throw Object.assign(new Error('QuotaExceededError'), { name: 'QuotaExceededError' });
+        }
+        if (k === JAPA_COUNT_KEY && backing.get(JAPA_COUNT_KEY) === '99') {
+          throw Object.assign(new Error('SecurityError'), { name: 'SecurityError' });
+        }
+        backing.set(k, v);
+      },
+      removeItem(k: string) {
+        backing.delete(k);
+      },
+    };
+
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:00:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          japa: { currentCount: 99, totalMalas: 15 },
+          notes: { '2026-12-23': 'Triggers failure' },
+        },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const res = restorePersonalBackup(
+      incoming.payload,
+      { conflictStrategy: 'replace', recoveryConfirmed: true },
+      partialFailStore
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.errorType, 'quota');
+      assert.equal(res.rolledBack, false);
+      assert.ok(res.rollbackFailedKeys.includes(JAPA_COUNT_KEY));
+      assert.ok(res.preRestoreJson && res.preRestoreJson.includes('"currentCount": 12'));
+    }
+
+    const moduleSnapshot = getLastPreRestoreSnapshot();
+    assert.ok(moduleSnapshot && moduleSnapshot.json.includes('"currentCount": 12'));
+    assert.equal(backing.get('swami_unrelated_cache'), 'keep-untouched');
+
+    clearLastPreRestoreSnapshot();
+    const cleanBacking = new Map<string, string>([[JAPA_COUNT_KEY, '12'], [TOTAL_MALAS_KEY, '2']]);
+    const cleanRollbackStore = {
+      get length() { return cleanBacking.size; },
+      key(i: number) { return Array.from(cleanBacking.keys())[i] ?? null; },
+      getItem(k: string) { return cleanBacking.get(k) ?? null; },
+      setItem(k: string, v: string) {
+        if (k === 'swami_note_2026-12-24') {
+          throw Object.assign(new Error('QuotaExceededError'), { name: 'QuotaExceededError' });
+        }
+        cleanBacking.set(k, v);
+      },
+      removeItem(k: string) { cleanBacking.delete(k); },
+    };
+    const twoNotePayload = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:00:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          notes: { '2026-12-23': 'Added first', '2026-12-24': 'Fails second' },
+        },
+      })
+    );
+    assert.equal(twoNotePayload.ok, true);
+    if (!twoNotePayload.ok) return;
+    const rbRes = restorePersonalBackup(
+      twoNotePayload.payload,
+      { recoveryConfirmed: true },
+      cleanRollbackStore
+    );
+    assert.equal(rbRes.ok, false);
+    if (!rbRes.ok) assert.equal(rbRes.rolledBack, true);
+    assert.equal(cleanBacking.has('swami_note_2026-12-23'), false, 'Missing key before restore must be removed on rollback');
+    clearLastPreRestoreSnapshot();
+  });
+
+  it('preserves explicitly saved zero Japa, cleared bookmarks, explicit Parayan resets, and separate Parayan modes', () => {
+    const store = createMemoryStorage();
+    store.setItem(JAPA_COUNT_KEY, '0');
+    store.setItem(TOTAL_MALAS_KEY, '0');
+    store.setItem(SARAMRUT_STORAGE_KEYS.parayanMode, JSON.stringify('21day'));
+    store.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([]));
+    store.setItem(SARAMRUT_STORAGE_KEYS.bookmark, JSON.stringify(null));
+
+    const backupParsed = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:00:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          japa: { currentCount: 54, totalMalas: 11 },
+          saramrut: {
+            parayanMode: '3day',
+            completedAdhyays: [7, 14],
+            bookmark: 14,
+          },
+          notes: { '2026-12-25': 'New note added safely' },
+        },
+      })
+    );
+    assert.equal(backupParsed.ok, true);
+    if (!backupParsed.ok) return;
+
+    const preview = inspectBackupConflicts(backupParsed.payload, store);
+    assert.equal(preview.conflicts.japa, true, 'Explicitly saved 0/0 Japa must register conflict vs 54/11');
+    assert.equal(preview.conflicts.saramrut, true, 'Cleared bookmark and Parayan mode mismatch must register conflict');
+    assert.equal(preview.conflicts.parayanSessionMismatch, true);
+    assert.equal(preview.additions.newSaramrutAdhyaysCount, 0);
+
+    const res = restorePersonalBackup(
+      backupParsed.payload,
+      { conflictStrategy: 'preserve', expectedPreview: preview, recoveryConfirmed: true },
+      store
+    );
+    assert.equal(res.ok, true);
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '0', 'Explicit 0 Japa count must be preserved');
+    assert.equal(store.getItem(TOTAL_MALAS_KEY), '0', 'Explicit 0 Malas must be preserved');
+    assert.equal(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.parayanMode)!), '21day');
+    assert.deepEqual(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.completed)!), [], 'Explicit [] reset / different Parayan session must not merge');
+    assert.equal(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.bookmark)!), null, 'Explicitly cleared bookmark must remain null');
+    assert.equal(store.getItem('swami_note_2026-12-25'), 'New note added safely');
+  });
+
+  it('rejects restoration and requires renewed confirmation if storage conflicts change after preview', () => {
+    const store = createMemoryStorage();
+    store.setItem('swami_note_2026-12-20', 'Original note');
+    store.setItem('swami_app_lang', 'en');
+    store.setItem('swami_daily_notif_settings', '{"enabled":true}');
+    store.setItem('swami_kumudini_videos_cache_v1', '[{"videoId":"1"}]');
+
+    const parsed = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:00:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          notes: { '2026-12-23': 'Backup note' },
+        },
+      })
+    );
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+
+    const initialPreview = inspectBackupConflicts(parsed.payload, store);
+    assert.equal(initialPreview.conflicts.totalConflictsCount, 0);
+
+    store.setItem('swami_note_2026-12-23', 'Edited by user after preview opened');
+
+    const raceRes = restorePersonalBackup(
+      parsed.payload,
+      { conflictStrategy: 'replace', expectedPreview: initialPreview },
+      store
+    );
+    assert.equal(raceRes.ok, false);
+    if (!raceRes.ok) {
+      assert.equal(raceRes.errorType, 'conflict_changed');
+      assert.equal(raceRes.rolledBack, true);
+      assert.equal(raceRes.latestPreview?.conflicts.totalConflictsCount, 1);
+      assert.deepEqual(raceRes.latestPreview?.conflicts.noteDates, ['2026-12-23']);
+    }
+    assert.equal(store.getItem('swami_note_2026-12-23'), 'Edited by user after preview opened');
+    assert.equal(store.getItem('swami_app_lang'), 'en');
+    assert.equal(store.getItem('swami_daily_notif_settings'), '{"enabled":true}');
+    assert.equal(store.getItem('swami_kumudini_videos_cache_v1'), '[{"videoId":"1"}]');
+
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).localStorage = store;
+    (globalThis as Record<string, unknown>).window = { localStorage: store };
+    try {
+      const enHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(PersonalBackupCard))
+      );
+      assert.ok(enHtml.includes('Personal Data Backup'));
+      assert.ok(!/[०-९]/.test(enHtml), 'English UI must not contain Devanagari numerals');
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+  });
+});
+
+// ============================================================================
+// 18. M02.02-R2 FINAL PRE-RESTORE RECOVERY SAFETY GATE
+// ============================================================================
+describe('M02.02-R2 Final Pre-Restore Recovery Safety Gate', () => {
+  it('blocks modifying existing personal records without explicit recovery confirmation', () => {
+    clearLastPreRestoreSnapshot();
+    const backing = new Map<string, string>([
+      [JAPA_COUNT_KEY, '21'],
+      [TOTAL_MALAS_KEY, '4'],
+      [SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([1, 2])],
+      ['swami_note_2026-12-16', 'Existing Sankalpa'],
+    ]);
+    let writeCount = 0;
+    const store = {
+      get length() {
+        return backing.size;
+      },
+      key(i: number) {
+        return Array.from(backing.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return backing.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        writeCount++;
+        backing.set(k, v);
+      },
+      removeItem(k: string) {
+        writeCount++;
+        backing.delete(k);
+      },
+    };
+
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:15:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          japa: { currentCount: 99, totalMalas: 10 },
+          saramrut: { completedAdhyays: [1, 2, 5] },
+          notes: { '2026-12-16': 'Replaced Sankalpa' },
+        },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const preview = inspectBackupConflicts(incoming.payload, store);
+    assert.equal(preview.hasExistingRecords, true);
+    assert.equal(preview.recoveryRequiredForPreserve, true);
+    assert.equal(preview.recoveryRequiredForReplace, true);
+
+    const blockedPreserve = restorePersonalBackup(
+      incoming.payload,
+      { conflictStrategy: 'preserve', expectedPreview: preview },
+      store
+    );
+    assert.equal(blockedPreserve.ok, false);
+    if (!blockedPreserve.ok) {
+      assert.equal(blockedPreserve.errorType, 'recovery_required');
+      assert.equal(blockedPreserve.rolledBack, true);
+    }
+
+    const blockedReplace = restorePersonalBackup(
+      incoming.payload,
+      { conflictStrategy: 'replace', expectedPreview: preview, recoveryConfirmed: false },
+      store
+    );
+    assert.equal(blockedReplace.ok, false);
+    if (!blockedReplace.ok) {
+      assert.equal(blockedReplace.errorType, 'recovery_required');
+    }
+    assert.equal(writeCount, 0, 'Existing records must never be written without recovery confirmation');
+    assert.equal(backing.get(JAPA_COUNT_KEY), '21');
+    assert.equal(backing.get('swami_note_2026-12-16'), 'Existing Sankalpa');
+
+    const prep = preparePreRestoreRecoverySnapshot(incoming.payload, store);
+    assert.equal(prep.ok, true);
+    if (!prep.ok || !prep.snapshot) return;
+
+    const allowed = restorePersonalBackup(
+      incoming.payload,
+      {
+        conflictStrategy: 'replace',
+        expectedPreview: preview,
+        recoveryConfirmed: true,
+        expectedRecoveryFingerprint: prep.fingerprint,
+      },
+      store
+    );
+    assert.equal(allowed.ok, true);
+    assert.equal(backing.get(JAPA_COUNT_KEY), '99');
+    assert.equal(backing.get('swami_note_2026-12-16'), 'Replaced Sankalpa');
+  });
+
+  it('prevents restoration with zero writes if pre-restore recovery snapshot generation fails', () => {
+    const backing = new Map<string, string>([
+      [JAPA_COUNT_KEY, '15'],
+      ['swami_note_2026-12-18', 'Y'.repeat(MAX_BACKUP_FILE_BYTES + 4096)],
+    ]);
+    let writeCount = 0;
+    const oversizeStore = {
+      get length() {
+        return backing.size;
+      },
+      key(i: number) {
+        return Array.from(backing.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return backing.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        writeCount++;
+        backing.set(k, v);
+      },
+      removeItem(k: string) {
+        writeCount++;
+        backing.delete(k);
+      },
+    };
+
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:15:00.000Z',
+        appVersion: '2.6.0',
+        data: { japa: { currentCount: 5, totalMalas: 1 } },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const prepFail = preparePreRestoreRecoverySnapshot(incoming.payload, oversizeStore);
+    assert.equal(prepFail.ok, false);
+    if (!prepFail.ok) {
+      assert.equal(prepFail.errorType, 'snapshot_failed');
+    }
+
+    const restoreFail = restorePersonalBackup(
+      incoming.payload,
+      { conflictStrategy: 'replace', recoveryConfirmed: true },
+      oversizeStore
+    );
+    assert.equal(restoreFail.ok, false);
+    if (!restoreFail.ok) {
+      assert.equal(restoreFail.errorType, 'snapshot_failed');
+      assert.equal(restoreFail.preRestoreJson, null);
+    }
+    assert.equal(writeCount, 0, 'Snapshot failure must result in zero storage writes');
+    assert.equal(backing.get(JAPA_COUNT_KEY), '15');
+  });
+
+  it('invalidates previous recovery confirmation and regenerates snapshot when affected storage changes', () => {
+    clearLastPreRestoreSnapshot();
+    const store = createMemoryStorage();
+    store.setItem(JAPA_COUNT_KEY, '11');
+    store.setItem(TOTAL_MALAS_KEY, '1');
+    store.setItem('swami_note_2026-12-19', 'Initial note before snapshot');
+
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:15:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          japa: { currentCount: 50, totalMalas: 5 },
+          notes: { '2026-12-23': 'Datta Jayanti backup' },
+        },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const preview1 = inspectBackupConflicts(incoming.payload, store);
+    const prep1 = preparePreRestoreRecoverySnapshot(incoming.payload, store);
+    assert.equal(prep1.ok, true);
+    if (!prep1.ok || !prep1.snapshot) return;
+
+    // Affected storage changes (non-incoming note edited + Japa updated) after snapshot creation
+    store.setItem(JAPA_COUNT_KEY, '27');
+    store.setItem('swami_note_2026-12-19', 'Edited after snapshot was downloaded');
+
+    const staleAttempt = restorePersonalBackup(
+      incoming.payload,
+      {
+        conflictStrategy: 'replace',
+        expectedPreview: preview1,
+        recoveryConfirmed: true,
+        expectedRecoveryFingerprint: prep1.fingerprint,
+      },
+      store
+    );
+    assert.equal(staleAttempt.ok, false);
+    if (!staleAttempt.ok) {
+      assert.ok(
+        staleAttempt.errorType === 'conflict_changed' ||
+          staleAttempt.errorType === 'recovery_stale'
+      );
+      assert.ok(
+        staleAttempt.preRestoreJson &&
+          staleAttempt.preRestoreJson.includes('Edited after snapshot was downloaded')
+      );
+      assert.ok(staleAttempt.latestPreview);
+    }
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '27', 'Stale confirmation must never overwrite updated state');
+
+    // Regenerated snapshot reflects latest device state and allows confirmation again
+    const prep2 = preparePreRestoreRecoverySnapshot(incoming.payload, store);
+    assert.equal(prep2.ok, true);
+    if (!prep2.ok || !prep2.snapshot) return;
+    assert.notEqual(prep2.fingerprint, prep1.fingerprint);
+    assert.ok(prep2.snapshot.json.includes('Edited after snapshot was downloaded'));
+  });
+
+  it('permits normal restoration without recovery download for genuinely empty personal storage', () => {
+    const store = createMemoryStorage();
+    // Non-personal app state only (personal storage is genuinely empty)
+    store.setItem('swami_app_lang', 'mr');
+    store.setItem('swami_daily_notif_settings', '{"enabled":true}');
+    store.setItem('swami_kumudini_videos_cache_v1', '[{"videoId":"1"}]');
+
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:15:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          japa: { currentCount: 18, totalMalas: 3 },
+          notes: { '2026-12-23': 'First Datta Jayanti note' },
+        },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const preview = inspectBackupConflicts(incoming.payload, store);
+    assert.equal(preview.hasExistingRecords, false);
+    assert.equal(preview.recoveryRequiredForPreserve, false);
+    assert.equal(preview.recoveryRequiredForReplace, false);
+
+    const prep = preparePreRestoreRecoverySnapshot(incoming.payload, store);
+    assert.equal(prep.ok, true);
+    if (prep.ok) {
+      assert.equal(prep.required, false);
+      assert.equal(prep.snapshot, null);
+    }
+
+    const res = restorePersonalBackup(
+      incoming.payload,
+      { conflictStrategy: 'preserve', expectedPreview: preview, recoveryConfirmed: false },
+      store
+    );
+    assert.equal(res.ok, true);
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '18');
+    assert.equal(store.getItem('swami_note_2026-12-23'), 'First Datta Jayanti note');
+  });
+
+  it('retains in-memory recovery snapshot after download initiation and preserves honest bilingual UI copy', () => {
+    clearLastPreRestoreSnapshot();
+    const store = createMemoryStorage();
+    store.setItem(JAPA_COUNT_KEY, '42');
+    store.setItem(TOTAL_MALAS_KEY, '7');
+
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T08:15:00.000Z',
+        appVersion: '2.6.0',
+        data: { japa: { currentCount: 0, totalMalas: 1 } },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const prep = preparePreRestoreRecoverySnapshot(incoming.payload, store);
+    assert.equal(prep.ok, true);
+    const snap = getLastPreRestoreSnapshot();
+    assert.ok(snap && snap.json.includes('"currentCount": 42'));
+    assert.ok(buildPreRestoreRecoveryFilename(new Date('2026-12-16T00:00:00Z')).startsWith('swami-pre-restore-recovery-'));
+
+    const cardSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/PersonalBackupCard.tsx'),
+      'utf8'
+    );
+    // Download initiation must never auto-confirm or clear the module-scope recovery snapshot
+    assert.ok(cardSrc.includes('setRecoveryDownloadInitiated(true)'));
+    assert.ok(cardSrc.includes('setRecoverySavedConfirmed(false)'));
+    assert.equal(
+      cardSrc.includes('clearLastPreRestoreSnapshot()'),
+      true,
+      'clearLastPreRestoreSnapshot must exist only after successful restore completion'
+    );
+    const clearCalls = cardSrc.match(/clearLastPreRestoreSnapshot\(\)/g) ?? [];
+    assert.equal(clearCalls.length, 1, 'clearLastPreRestoreSnapshot must only run on successful restore');
+    assert.ok(cardSrc.includes('cannot independently verify browser download completion'));
+    assert.ok(cardSrc.includes('Import Backup'));
+    assert.ok(cardSrc.includes('recoveryGateBlocked'));
+    clearLastPreRestoreSnapshot();
+  });
+});
+
 
 
 

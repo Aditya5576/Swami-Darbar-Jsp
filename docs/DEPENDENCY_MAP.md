@@ -20,7 +20,9 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
       ├── DayDetailsModal [SD-MOD-DAY-001] ──(createPortal)──> DattaJayantiPosterModal [SD-MOD-PST-001]
       ├── <Suspense> SearchModal [SD-MOD-SRC-001]
       ├── <Suspense> NotificationModal [SD-MOD-NTF-001]
-      ├── <Suspense> OfflineVaultModal [SD-MOD-VLT-001] ──> OfflineMediaPlayer [SD-PLY-001]
+      ├── <Suspense> OfflineVaultModal [SD-MOD-VLT-001]
+      │    ├── OfflineMediaPlayer [SD-PLY-001]
+      │    └── PersonalBackupCard [SD-BKP-001] ──> personalBackup.ts
       ├── OfflineIndicator [SD-IND-001]
       ├── WhatsNewModal [SD-WNM-001]
       └── SplashScreen [SD-SPL-001]
@@ -33,10 +35,11 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
   - `src/hooks/useNetworkStatus.ts`: consumed by `OfflineIndicator`, `NityaSevaView`, `SwamiVideosView`, `TempleGalleryView`, `OfflineVaultModal`.
 - **Utilities (`src/utils/`):**
   - `calendarLogic.ts` -> `calendarMultiYear.ts` -> `data/calendar2026Data.ts` -> `data/dattaJayanti2026.ts`
-  - `dayNotesStorage.ts` <- `CalendarView`, `DayDetailsModal`
-  - `japaStorage.ts` <- `NityaSevaView`
-  - `saramrutStorage.ts` <- `SaramrutView`
-  - `stotraPrefsStorage.ts` <- `StotraSangrahView`
+  - `dayNotesStorage.ts` <- `CalendarView`, `DayDetailsModal`, `personalBackup.ts`
+  - `japaStorage.ts` <- `NityaSevaView`, `personalBackup.ts`
+  - `saramrutStorage.ts` <- `SaramrutView`, `personalBackup.ts`
+  - `stotraPrefsStorage.ts` <- `StotraSangrahView`, `personalBackup.ts`
+  - `personalBackup.ts` <- `PersonalBackupCard`, `App` (`PERSONAL_DATA_RESTORED_EVENT`), `DayDetailsModal` (`PERSONAL_DATA_RESTORED_EVENT`)
   - `audioChime.ts` (+ `chantAudioBase64.ts`) <- `NityaSevaView`, `SaramrutView`, `StotraSangrahView`, `SwamiVideosView`, `OfflineMediaPlayer`, `notificationService`
   - `notificationService.ts` <-> `public/sw-custom.js` (via `swami_notif_prefs_v1` IDB + `postMessage` / `MessageChannel`)
   - `offlineMediaStore.ts` <-> `public/sw-custom.js` (via `PRECACHE_CORE_CALENDAR` + `swami-core-calendar-data-v1`) + IndexedDB `swami_offline_vault_v1`
@@ -55,4 +58,4 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
   - `https://fonts.googleapis.com` / `fonts.gstatic.com` (`Baloo 2`, `Poppins`)
   - External outbound links: Instagram (`@swamisamarthjaysingpur`), Google Meet, Google Maps (`share.google` / `google.com/maps/dir`).
 - **Unused Package Status (Verified M01.03):** `motion` was removed cleanly via `bun remove motion` (updating `package.json` and `bun.lock`). `@google/genai` (`^2.4.0`, `package.json:20`), `.env.example:4` (`GEMINI_API_KEY`), and `metadata.json:6` (`MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`) are intentionally retained pending AI Studio platform compatibility verification (`0` imports in `src/`/`server.ts`).
-- **Public AI Studio Asset & Repo Hygiene (`M01.03` / `M02.01`):** `public/assets/aistudio/` contains ONLY the `2` active referenced images (`img_2912_1024_edcd846d.jpg` and `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg`); the `27` unreferenced uploads (`6.91 MiB`) are archived privately in `.aistudio/private-archive/assets/aistudio/`. `public/test_crop.jpg` (`312,528 B`) has `0` source references and is excluded from Workbox precache via `vite.config.ts:62` (`globIgnores`), though still copied to `dist/test_crop.jpg` pending owner approval (`REQ-TECH-007`). `.gitignore` excludes `dev-dist/`, `.vite/`, `.aistudio/`, `private-archive/`, `*.tsbuildinfo`, `*.tar.gz`, and `*.sha256` while preserving `!.env.example`.
+- **Public AI Studio Asset & Repo Hygiene (`M01.03`–`M02.02`):** `public/assets/aistudio/` contains ONLY the `2` active referenced images (`img_2912_1024_edcd846d.jpg` and `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg`). The `27` unreferenced AI Studio uploads (`6.91 MiB`) and unreferenced `public/test_crop.jpg` (`312,528 B`, relocated in `M02.02`) are privately archived under `.aistudio/private-archive/` (`28` archived files total) and absent from `dist/`. `.gitignore` excludes `dev-dist/`, `.vite/`, `.aistudio/`, `private-archive/`, `*.tsbuildinfo`, `*.tar.gz`, and `*.sha256` while preserving `!.env.example`.

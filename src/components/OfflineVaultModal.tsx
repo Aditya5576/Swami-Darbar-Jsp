@@ -42,9 +42,11 @@ import {
   isServiceWorkerActive,
   subscribeVaultChanges,
   formatBytes,
+  formatOfflineVaultError,
   validateMediaFile,
 } from '../utils/offlineMediaStore';
 import { OfflineMediaPlayer } from './OfflineMediaPlayer';
+import { PersonalBackupCard } from './PersonalBackupCard';
 
 interface OfflineVaultModalProps {
   isOpen: boolean;
@@ -85,6 +87,9 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
     vaultBytes: 0,
     browserUsageBytes: null,
     browserQuotaBytes: null,
+    browserAvailableBytes: null,
+    estimateIsApproximate: false,
+    idbAvailable: true,
     isPersisted: false,
   });
   const [swActive, setSwActive] = useState(false);
@@ -279,10 +284,11 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
     } catch (err) {
       setFeedbackMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to save file.',
+        text: formatOfflineVaultError(err, language),
       });
     } finally {
       setUploadingId(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -300,8 +306,11 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
             : 'Removed file from Offline Vault.',
       });
       await refreshVaultState();
-    } catch {
-      // ignore
+    } catch (err) {
+      setFeedbackMsg({
+        type: 'err',
+        text: formatOfflineVaultError(err, language),
+      });
     }
   };
 
@@ -311,8 +320,16 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
       return;
     }
     const rec = await getOfflineMedia(mediaId);
-    if (rec) {
+    if (rec && rec.blob instanceof Blob && rec.blob.size > 0) {
       setPreviewRecord(rec);
+    } else {
+      setFeedbackMsg({
+        type: 'err',
+        text:
+          language === 'mr'
+            ? 'ही सेव्ह केलेली फाईल वाचता आली नाही. कृपया ती पुन्हा निवडा.'
+            : 'Could not read this saved file from device storage. Please re-import it.',
+      });
     }
   };
 
@@ -644,8 +661,12 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
                   <strong className="text-orange-950">{formatBytes(storageSummary.vaultBytes)}</strong>
                 </span>
                 <span className="whitespace-nowrap shrink-0">
-                  {storageSummary.browserQuotaBytes
-                    ? `${language === 'mr' ? 'उपलब्ध:' : 'Quota:'} ${formatBytes(storageSummary.browserQuotaBytes)}`
+                  {storageSummary.browserAvailableBytes !== null
+                    ? language === 'mr'
+                      ? `अंदाजे ~${formatBytes(storageSummary.browserAvailableBytes)} उपलब्ध`
+                      : `~${formatBytes(storageSummary.browserAvailableBytes)} free (approx.)`
+                    : storageSummary.browserQuotaBytes
+                    ? `${language === 'mr' ? 'मर्यादा (अंदाजे):' : 'Quota (approx.):'} ${formatBytes(storageSummary.browserQuotaBytes)}`
                     : storageSummary.isPersisted
                     ? language === 'mr'
                       ? 'सुरक्षित साठवण'
@@ -656,8 +677,20 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
                 </span>
               </div>
 
+              {!storageSummary.idbAvailable && (
+                <div
+                  role="alert"
+                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-amber-50 border border-amber-300 text-amber-950"
+                >
+                  {language === 'mr'
+                    ? 'या ब्राऊझर/प्रायव्हेट मोडमध्ये ऑफलाईन मीडिया वॉल्ट (IndexedDB) उपलब्ध नाही.'
+                    : 'Offline media vault (IndexedDB) is unavailable in this browser or private session.'}
+                </div>
+              )}
+
               {feedbackMsg && (
                 <div
+                  role={feedbackMsg.type === 'err' ? 'alert' : 'status'}
                   className={`px-3 py-2 rounded-xl text-xs font-semibold ${
                     feedbackMsg.type === 'ok'
                       ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
@@ -783,6 +816,9 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
               })}
             </div>
           </section>
+
+          {/* 4. Device-Local Personal Data Backup & Restore */}
+          <PersonalBackupCard />
         </div>
       </div>
     </div>

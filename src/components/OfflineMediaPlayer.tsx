@@ -44,21 +44,45 @@ export const OfflineMediaPlayer: React.FC<OfflineMediaPlayerProps> = ({
   const [isLooping, setIsLooping] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [mediaError, setMediaError] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
-    const url = URL.createObjectURL(record.blob);
-    setObjectUrl(url);
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
+    setMediaError(null);
+
+    if (!record.blob || !(record.blob instanceof Blob) || record.blob.size <= 0) {
+      setObjectUrl('');
+      setMediaError(
+        language === 'mr'
+          ? 'सेव्ह केलेली मीडिया फाईल वाचता आली नाही. कृपया ती पुन्हा निवडा.'
+          : 'Saved media file could not be read. Please re-import it.'
+      );
+      return;
+    }
+
+    let url = '';
+    try {
+      url = URL.createObjectURL(record.blob);
+      setObjectUrl(url);
+    } catch {
+      setObjectUrl('');
+      setMediaError(
+        language === 'mr'
+          ? 'मीडिया प्लेयर सुरू करता आला नाही.'
+          : 'Could not initialize offline media playback.'
+      );
+      return;
+    }
 
     return () => {
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [record]);
+  }, [record, language]);
 
   useEffect(() => {
     if (!objectUrl || !autoPlay) return;
@@ -118,8 +142,27 @@ export const OfflineMediaPlayer: React.FC<OfflineMediaPlayerProps> = ({
     }
   };
 
+  const handleMediaElementError = () => {
+    setIsPlaying(false);
+    onPlayStateChange?.(false);
+    setMediaError(
+      language === 'mr'
+        ? 'ही मीडिया फाईल या ब्राऊझरमध्ये चालवता आली नाही (किंवा ती अपूर्ण आहे).'
+        : 'This offline media file could not be played in this browser or may be corrupted.'
+    );
+  };
+
   return (
     <div className="space-y-3">
+      {mediaError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-bold text-red-900"
+        >
+          {mediaError}
+        </div>
+      )}
+
       {/* Visual Stage: Native Video OR Calm Devotional Audio Stage */}
       {record.mediaKind === 'video' ? (
         <div className="relative rounded-2xl overflow-hidden bg-black aspect-video w-full border-2 border-amber-300/80 shadow-md">
@@ -133,6 +176,7 @@ export const OfflineMediaPlayer: React.FC<OfflineMediaPlayerProps> = ({
               onPlay={handlePlayEvent}
               onPause={handlePauseEvent}
               onEnded={handlePauseEvent}
+              onError={handleMediaElementError}
               onTimeUpdate={e => setCurrentTime(e.currentTarget.currentTime)}
               onLoadedMetadata={e => setDuration(e.currentTarget.duration || 0)}
               onClick={handleTogglePlay}
@@ -174,6 +218,7 @@ export const OfflineMediaPlayer: React.FC<OfflineMediaPlayerProps> = ({
               onPlay={handlePlayEvent}
               onPause={handlePauseEvent}
               onEnded={handlePauseEvent}
+              onError={handleMediaElementError}
               onTimeUpdate={e => setCurrentTime(e.currentTarget.currentTime)}
               onLoadedMetadata={e => setDuration(e.currentTarget.duration || 0)}
             />

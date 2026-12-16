@@ -7,7 +7,7 @@
 | ID | UI Name (MR / EN) | Identifier | Parent | Source File | Comp Lines (Total) | Feature Ranges |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **SD-ERR-001** | त्रुटी निवारण पृष्ठ / App Recovery Fallback | `AppErrorBoundary` | `src/main.tsx` | `src/components/AppErrorBoundary.tsx` | L15–L64 (`64`) | Catch/State L16–L30; Fallback UI L32–L61 |
-| **SD-APP-001** | मुख्य अ‍ॅप नियंत्रक / Application Controller | `App` / `AppContent` | `AppErrorBoundary` | `src/App.tsx` | L529–L535, L105–L527 (`536`) | Lazy chunks L36–L82; Tab nav & blur L136–L159; iOS scroll guard L162–L182; Idle warm-up L186–L213; Chrome `ResizeObserver` L236–L271; Today Banner L282–L380; Footer L415–L470 |
+| **SD-APP-001** | मुख्य अ‍ॅप नियंत्रक / Application Controller | `App` / `AppContent` | `AppErrorBoundary` | `src/App.tsx` | L542–L549, L106–L540 (`550`) | Lazy chunks L37–L83; `PERSONAL_DATA_RESTORED_EVENT` `storageRevision` L131–L142; Tab nav & blur L147–L170; iOS scroll guard L173–L193; Chrome `ResizeObserver` L247–L282; Today Banner & Footer L293–L512 |
 | **SD-SPL-001** | स्वागत दर्शन पटल / Devotional Splash Screen | `showSplash` | `AppContent` | `src/components/SplashScreen.tsx` | L10–L192 (`192`) | 360ms autoHide timer L19–L57; `<picture>` WebP Murti L89–L158; Skip/Enter CTA L160–L190 |
 | **SD-HDR-001** | शीर्षक पट्टी / Top App Header | `#app-top-header` | `AppContent` | `src/components/Header.tsx` | L17–L211 (`211`) | Logo/Splash trigger L45–L79; Lang `MR/EN` L84–L98; Vault L100–L117; Notif Bell L119–L142; Search L144–L159; Today L161–L179; Install L181–L206 |
 | **SD-NAV-001** | तळ नेव्हिगेशन पट्टी / Bottom Navigation | `#app-bottom-nav` | `AppContent` | `src/components/BottomNav.tsx` | L13–L117 (`117`) | 5-tab list (`calendar`, `festivals`, `saramrut`, `nitya_seva`, `muhurat_info`) L14–L56; Sliding indicator L65–L70; Intent prefetch L72–L114 |
@@ -31,16 +31,16 @@
 
 ### **SD-FES-001** — सण / Festivals (`src/components/FestivalsView.tsx`)
 - **Hierarchy:** `AppContent` -> `activeTab === 'festivals'` (lazy)
-- **Lines:** Component L26–L356 (`357`). Year Grid (2025–2030) L81–L140; Filter Chips (`all`, `swami`, `ekadashi`, `sankashti`, `pournima_amavasya`, `gurupushya`) L142–L165; 9-Day Datta Jayanti Saptah Card L168–L263; Event List L265–L353.
-- **Hooks/Props/Imports:** `useLanguage`, `useState`; props `currentYear`, `onChangeYear`, `onSelectDay`; imports `calendarLogic`, `dattaJayanti2026`, `types/calendar`.
-- **Persistence/API:** None. **Issues:** `ekadashiFilter` label (`translations.ts:70`) hardcodes `(२४)` regardless of year (**CONFIRMED**).
+- **Lines:** Component L41–L377 (`378`). Dynamic Ekadashi helpers `isEkadashiEventDay` & `getAnnualEkadashiCount` L15–L36; Year Grid (2025–2030) L101–L160; Filter Chips (`all`, `swami`, `ekadashi`, `sankashti`, `pournima_amavasya`, `gurupushya`) L162–L187; 9-Day Datta Jayanti Saptah Card L190–L285; Event List L287–L374.
+- **Hooks/Props/Imports:** `useLanguage`, `useState`, `useMemo`; props `currentYear`, `onChangeYear`, `onSelectDay`; imports `calendarLogic`, `dattaJayanti2026`, `types/calendar`.
+- **Persistence/API:** None. **Issues:** Dynamic annual Ekadashi filter count (`M02.02`) derives from selected-year filtered days (`translations.ts:70,320` updated); non-2026 years rely on `calendarMultiYear.ts` synodic estimates.
 
 ### **SD-SAR-001** — सारामृत / Shree Swami Charitra Saramrut (`src/components/SaramrutView.tsx`)
 - **Hierarchy:** `AppContent` -> `activeTab === 'saramrut'` (lazy); modes: **Library & Parayan Home** & **Adhyay Reader**
-- **Lines:** Component L135–L1116 (`1117`). Storage sync L139–L190; Scroll restore & depth% L212–L299; Search L331–L357; **Reader View** (sticky bar, `Aa` popover, Ovis, Prev/Next) L362–L681; **Library View** (Resume/Bookmark L696–L765; 3/7/21-Day Parayan Tracker L768–L934; Search & 1–21 Quick Jump L937–L998; Adhyay List L1001–L1113).
+- **Lines:** Component L135–L1133 (`1134`). Storage sync L139–L218; Scroll restore & depth% L232–L319; Search L351–L377; **Reader View** (sticky bar, `Aa` popover, Ovis, Prev/Next) L382–L701; **Library View** (Resume/Bookmark L716–L785; 3/7/21-Day Parayan Tracker L788–L954; Search & 1–21 Quick Jump L957–L1018; Adhyay List L1021–L1130).
 - **Hooks/Imports:** `useLanguage`, `useState`, `useEffect`, `useMemo`, `useRef`, `useCallback`; imports `data/saramrut` (`saramrutData.json`), `audioChime`, `utils/saramrutStorage`.
-- **Persistence/API:** `localStorage` `swami_saramrut_{parayan_mode, completed_adhyays, bookmark, last_read, reader_prefs}` guarded via `saramrutStorage.ts` (strict validation, post-mount `prev*Ref` change-only sync preventing mount resets, bilingual `role="alert"` warning on write failure). No API.
-- **Blast Radius:** Reads/writes `#app-scroll-container`. **Issues:** Storage reads/writes resolved in `M02.01` (`PASS` in unit/SSR checks); iOS 40ms scroll restore **NOT VERIFIED**.
+- **Persistence/API:** `localStorage` `swami_saramrut_{parayan_mode, completed_adhyays, bookmark, last_read, reader_prefs}` guarded via `saramrutStorage.ts` (strict validation, post-mount `prev*Ref` change-only sync preventing mount resets, bilingual `role="alert"` warning on write failure) + live remount via `App.tsx` `storageRevision` on JSON restore (`M02.02`). No API.
+- **Blast Radius:** Reads/writes `#app-scroll-container`. **Issues:** Storage reads/writes resolved in `M02.01`; iOS 40ms scroll restore **NOT VERIFIED**.
 
 ### **SD-SEVA-001** — नित्यसेवा / Daily Seva (`src/components/NityaSevaView.tsx`)
 - **Hierarchy:** `AppContent` -> `activeTab === 'nitya_seva'` (lazy). Sub-tabs (`activeTab`):
@@ -51,21 +51,21 @@
   - **SD-SEVA-AAR:** `🪔 आरती संग्रह` / `Aarti Sangrah` (L169, L633–L641)
   - **SD-SEVA-AGN:** `🔥 अग्निहोत्र विधी` / `Agnihotra Vidhi` (L170, L633–L641)
   - **SD-SEVA-ATH:** `🙏 अथर्वशीर्ष` / `Atharvashirsha` (L171, L633–L641)
-- **Lines:** Component L37–L644 (`645`). Japa state & Tarak handlers L40–L172; Tab bar L177–L201.
+- **Lines:** Component L38–L701 (`702`). Japa state & Tarak handlers L41–L202 (with `formatOfflineVaultError` on IDB save failures); Tab bar L204–L228.
 - **Hooks/Props/Imports:** `useLanguage`, `useNetworkStatus`, `useState`, `useEffect`, `useCallback`, `useRef`; props `onOpenOfflineVault?`; imports `NITYA_SEVA_DATA`, `audioChime`, `japaStorage`, `offlineMediaStore`, `OfflineMediaPlayer`, `StotraSangrahView`, `SwamiVideosView`.
-- **Persistence/API:** `localStorage` `'swami_total_malas'`, `'swami_current_japa_count'` guarded via `japaStorage.ts` (strict non-negative integer parsing, quota/unavailable classification, honest reset-write feedback, `role="alert"` warning); IDB `TARAK_MANTRA_MEDIA_ID`; YouTube embed `9f5E0fBuJdU`.
-- **Issues:** Japa storage safety resolved in `M02.01` (`PASS` in unit/SSR checks); iOS background chant audio **NOT VERIFIED**.
+- **Persistence/API:** `localStorage` `'swami_total_malas'`, `'swami_current_japa_count'` guarded via `japaStorage.ts` (strict non-negative integer parsing, quota/unavailable classification, honest reset-write feedback, `role="alert"` warning) + live remount refresh on restore (`M02.02`); IDB `TARAK_MANTRA_MEDIA_ID`; YouTube embed `9f5E0fBuJdU`.
+- **Issues:** Japa & Tarak vault error safety resolved (`M02.01`/`M02.02`); iOS background chant audio **NOT VERIFIED**.
 
 ### **SD-STO-001** — श्री स्तोत्र संग्रह / Shree Stotra Sangrah (`src/components/StotraSangrahView.tsx`)
 - **Hierarchy:** `SD-SEVA-001` -> `activeTab === 'stotra_sangrah'`
 - **Lines (Pre-Snapshot):** Component L131–L800 (`801`). Dynamic `stotraCorpus` loader L162–L185; **Reader View** (sticky toolbar, Bell, `Aa` font/theme, verses, Prev/Next) L252–L568; **Browse Library** (search, 6 deity chips, Featured + category sections) L571–L798.
 - **Hooks/Imports:** `useLanguage`, `useState`, `useEffect`, `useMemo`, `useRef`; imports `stotraIndex`, lazy `stotraCorpus`, `stotraPrefsStorage`, `audioChime`, `toMarathiDigits`.
-- **Persistence/API:** `localStorage` `'swami_stotra_reader_prefs_v1'` (guarded). No API.
+- **Persistence/API:** `localStorage` `'swami_stotra_reader_prefs_v1'` (guarded; refreshed on restore via parent `App.tsx` `storageRevision` remount). No API.
 - **Blast Radius:** Sticky toolbar requires `#app-scroll-container` & `overflow-x-clip` (`L259`). **Issues:** Runtime iOS scroll/sticky **NOT VERIFIED**.
 
 ### **SD-VID-001** — स्वामी भजने / Swami Bhajans (`src/components/SwamiVideosView.tsx`)
 - **Hierarchy:** `SD-SEVA-001` -> `activeTab === 'bhajan_videos'`
-- **Lines:** Component L100–L734 (`735`). RSS fetch L149–L231; 3-state player (Offline IDB / Offline CTA / Data-Saver facade / YouTube iframe `postMessage`) L327–L560; Playlist & Refresh L563–L731.
+- **Lines:** Component L100–L732 (`733`). RSS fetch L149–L231; 3-state player (Offline IDB / Offline CTA / Data-Saver facade / YouTube iframe `postMessage`) L327–L558; Playlist & Refresh L561–L729; `formatOfflineVaultError` on vault save errors (`M02.02`).
 - **Hooks/Props/Imports:** `useLanguage`, `useNetworkStatus`, `useState`, `useEffect`, `useCallback`, `useRef`; props `onOpenOfflineVault?`; imports `youtubeChannel`, `offlineMediaStore`, `OfflineMediaPlayer`, `audioChime`.
 - **Persistence/API:** `localStorage` `'swami_kumudini_videos_cache_v1'`; IDB vault; `GET /api/youtube/kumudinidabade` + `i.ytimg.com` + `youtube-nocookie.com`.
 - **Issues:** Third-party iframe `postMessage` Play/Pause depends on YouTube embed state (**POSSIBLE**).
@@ -92,11 +92,12 @@
 
 | ID | UI Name (MR / EN) | Parent / Trigger | Source File | Comp Lines (Total) | Key Features & Persistence | Known Issues |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **SD-MOD-DAY-001** | दिनविशेष तपशील / Day Details Modal | `AppContent` (`selectedDay`) | `src/components/DayDetailsModal.tsx` | L31–L371 (`372`) | Datta Saptah summary L161–L218; Rahu Kaal/Sun grid L252–L294; `swami_note_*` save L321–L363; `useDialogA11y` | Web Share behavior on iOS Safari **NOT VERIFIED** |
+| **SD-MOD-DAY-001** | दिनविशेष तपशील / Day Details Modal | `AppContent` (`selectedDay`) | `src/components/DayDetailsModal.tsx` | L32–L383 (`384`) | Datta Saptah summary; Rahu Kaal/Sun grid; `swami_note_*` save & `PERSONAL_DATA_RESTORED_EVENT` live reload + `isSaved` reset (`M02.02-R1`); `useDialogA11y` | Web Share behavior on iOS Safari **NOT VERIFIED** |
 | **SD-MOD-PST-001** | दत्त जयंती सप्ताह पत्रक / Official Poster Modal | `DayDetailsModal` (Portal) | `src/components/DattaJayantiPosterModal.tsx` | L15–L185 (`186`) | Primary poster -> `/datta-jayanti-poster-2026.jpg` -> rendered HTML table L32–L159; `useDialogA11y` | Fallback transitions **PASS** in logic; live broken-img UI **NOT VERIFIED** |
 | **SD-MOD-SRC-001** | सण व मुहूर्त शोधा / Search Modal | `Header` (`isSearchOpen`, lazy) | `src/components/SearchModal.tsx` | L15–L172 (`173`) | `searchYear`, popular chips, estimated-year notice; `useDialogA11y` | None observed; runtime keyboard **NOT VERIFIED** |
 | **SD-MOD-NTF-001** | स्मरणपत्र व टायमर / Notification & Timer Modal | `Header` (`isNotificationOpen`, lazy) | `src/components/NotificationModal.tsx` | L52–L971 (`972`) | `daily` tab (toggle, capabilities, 7-day alarm, time, bell, 5s SW test, battery tips) L506–L782; `timer` tab (countdown, presets, 10s test) L784–L936; `useDialogA11y` | Custom timer stops if PWA closed (**CONFIRMED**); OS push triggers **NOT VERIFIED** |
-| **SD-MOD-VLT-001** | ऑफलाईन सेवा व ऑडिओ वॉल्ट / Offline Vault Modal | `Header` / `OfflineIndicator` / Seva (lazy) | `src/components/OfflineVaultModal.tsx` | L78–L790 (`791`) | One-Tap Prepare Offline Seva + **Pre-cache Core Calendar Data** L391–L573; 2G/3G Data-Saver L575–L619; IDB MP3/MP4 upload/play/delete + `OfflineMediaPlayer` L621–L785; `useDialogA11y` | Real low-storage quota eviction **NOT VERIFIED** |
+| **SD-MOD-VLT-001** | ऑफलाईन सेवा व ऑडिओ वॉल्ट / Offline Vault Modal | `Header` / `OfflineIndicator` / Seva (lazy) | `src/components/OfflineVaultModal.tsx` | L81–L825 (`826`) | Prepare Offline Seva + Core Calendar Precache; 2G/3G Data-Saver; IDB MP3/MP4 upload/play/delete with `formatOfflineVaultError`, approximate storage estimate, IDB-unavailable alert & `PersonalBackupCard` (`M02.02`); `useDialogA11y` | Real low-storage quota eviction **NOT VERIFIED** |
+| **SD-BKP-001** | वैयक्तिक डेटा बॅकअप / Personal Data Backup Card | `OfflineVaultModal` | `src/components/PersonalBackupCard.tsx` | L46–L945 (`946`) | Export/Import `swami-darbar-personal-backup` v1 JSON (`<= 5 MiB`, `personalBackup.ts`), mandatory pre-restore recovery download + explicit save confirmation gate (`M02.02-R2`), `storage`-change snapshot regeneration, storage-unavailable gating, async race guard, `conflict_changed`/`recovery_stale`/`snapshot_failed` alerts, `preserve` default vs confirmed `replace`, module-scope safety snapshot retention | Live browser download/file-picker UI **NOT VERIFIED** |
 | **SD-MOD-PWA-001** | अ‍ॅप इन्स्टॉल मार्गदर्शक / PWA Install Button & Modals | `Header` (`PWAInstallButton`) | `src/components/PWAInstallButton.tsx` | L7–L233 (`234`) | Installed state, iOS A2HS modal, Desktop help modal, Android `beforeinstallprompt`; `useDialogA11y` | Real A2HS prompt **NOT VERIFIED** |
 | **SD-WNM-001** | अद्यतन व सुधारणा / What's New Modal | `AppContent` post-splash & Footer | `src/components/WhatsNewModal.tsx` | L13–L125 (`126`) | `LATEST_RELEASE` list, OK button (`swami_seen_release_key_v1`); `useDialogA11y` | None observed |
-| **SD-PLY-001** | ऑफलाईन मीडिया प्लेयर / Offline Media Player | `NityaSevaView`, `SwamiVideosView`, `OfflineVaultModal` | `src/components/OfflineMediaPlayer.tsx` | L33–L258 (`259`) | `URL.createObjectURL(blob)`, `<audio>`/`<video>`, seek, loop, temple bell | Large video playback memory **NOT VERIFIED** |
+| **SD-PLY-001** | ऑफलाईन मीडिया प्लेयर / Offline Media Player | `NityaSevaView`, `SwamiVideosView`, `OfflineVaultModal` | `src/components/OfflineMediaPlayer.tsx` | L34–L302 (`303`) | Validates non-empty `Blob`, guarded `URL.createObjectURL(blob)`, `<audio>`/`<video>` `onError` bilingual `role="alert"` fallback (`M02.02`), seek, loop, bell | Large video playback memory **NOT VERIFIED** |

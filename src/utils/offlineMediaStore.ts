@@ -48,24 +48,112 @@ export interface VaultStorageSummary {
   vaultBytes: number;
   browserUsageBytes: number | null;
   browserQuotaBytes: number | null;
+  browserAvailableBytes: number | null;
+  estimateIsApproximate: boolean;
+  idbAvailable: boolean;
   isPersisted: boolean;
+}
+
+export type OfflineVaultErrorCode =
+  | 'quota'
+  | 'idb_unavailable'
+  | 'validation'
+  | 'not_found'
+  | 'unknown';
+
+export class OfflineVaultError extends Error {
+  readonly code: OfflineVaultErrorCode;
+  readonly messageMr: string;
+  readonly messageEn: string;
+
+  constructor(code: OfflineVaultErrorCode, messageMr: string, messageEn: string) {
+    super(messageEn);
+    this.name = 'OfflineVaultError';
+    this.code = code;
+    this.messageMr = messageMr;
+    this.messageEn = messageEn;
+  }
+}
+
+export function classifyOfflineVaultError(err: unknown): OfflineVaultError {
+  if (err instanceof OfflineVaultError) return err;
+
+  const maybeErr =
+    err && typeof err === 'object'
+      ? (err as { name?: string; code?: number; message?: string })
+      : null;
+  const name = maybeErr?.name || '';
+  const code = maybeErr?.code;
+  const msg = (maybeErr?.message || '').toLowerCase();
+
+  if (
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    code === 22 ||
+    code === 1014 ||
+    msg.includes('quota')
+  ) {
+    return new OfflineVaultError(
+      'quota',
+      'डिव्हाइसवरील ब्राऊझर स्टोरेज भरले आहे — ही फाईल सेव्ह करता आली नाही. तुमची आधीची सेव्ह केलेली भजने सुरक्षित आहेत; जागा हवी असल्यास स्वतः नको असलेली फाईल काढा किंवा लहान फाईल निवडा.',
+      'Browser storage quota is full — this file could not be saved. Existing saved media was kept untouched; manually remove unused files or pick a smaller file.'
+    );
+  }
+
+  if (
+    typeof indexedDB === 'undefined' ||
+    name === 'SecurityError' ||
+    name === 'InvalidStateError' ||
+    msg.includes('indexeddb') ||
+    msg.includes('not supported') ||
+    msg.includes('access denied')
+  ) {
+    return new OfflineVaultError(
+      'idb_unavailable',
+      'या ब्राऊझर किंवा प्रायव्हेट सेशनमध्ये ऑफलाईन वॉल्ट साठवण (IndexedDB) उपलब्ध नाही किंवा अवरोधित आहे.',
+      'Offline Vault storage (IndexedDB) is blocked or unavailable in this browser/private session.'
+    );
+  }
+
+  return new OfflineVaultError(
+    'unknown',
+    'ऑफलाईन वॉल्टमध्ये फाईल सेव्ह किंवा वाचताना तांत्रिक अडचण आली. कृपया पुन्हा प्रयत्न करा.',
+    'A storage error occurred in Offline Vault. Please try again.'
+  );
+}
+
+export function formatOfflineVaultError(err: unknown, language: 'mr' | 'en'): string {
+  const classified = classifyOfflineVaultError(err);
+  return language === 'mr' ? classified.messageMr : classified.messageEn;
 }
 
 function openVaultDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB is not supported in this browser.'));
+      reject(classifyOfflineVaultError(new Error('IndexedDB is not supported in this browser.')));
       return;
     }
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'mediaId' });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Failed to open offline media vault.'));
+    try {
+      const request = indexedDB.open(DB_NAME, DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME, { keyPath: 'mediaId' });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(classifyOfflineVaultError(request.error));
+      request.onblocked = () =>
+        reject(
+          new OfflineVaultError(
+            'idb_unavailable',
+            'इतर टॅबमुळे ऑफलाईन वॉल्ट डेटाबेस तात्पुरता लॉक आहे.',
+            'Offline Vault database is temporarily blocked by another tab.'
+          )
+        );
+    } catch (err) {
+      reject(classifyOfflineVaultError(err));
+    }
   });
 }
 
@@ -183,7 +271,11 @@ export async function saveOfflineMedia(
 ): Promise<OfflineMediaMeta> {
   const check = validateMediaFile(file);
   if (!check.valid) {
-    throw new Error(check.errorEn || 'Unsupported media file.');
+    throw new OfflineVaultError(
+      'validation',
+      check.errorMr || 'कृपया वैध ऑडिओ किंवा व्हिडिओ फाईल निवडा.',
+      check.errorEn || 'Unsupported media file.'
+    );
   }
 
   // Ask browser to protect offline media from automatic eviction
@@ -201,14 +293,26 @@ export async function saveOfflineMedia(
     blob: file,
   };
 
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Failed to save offline media.'));
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const req = tx.objectStore(STORE_NAME).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(classifyOfflineVaultError(tx.error || req.error));
+        tx.onabort = () => reject(classifyOfflineVaultError(tx.error || req.error));
+      } catch (err) {
+        reject(classifyOfflineVaultError(err));
+      }
+    });
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // ignore close errors
+    }
+  }
 
-  db.close();
   notifyVaultUpdated();
 
   const { blob: _ignored, ...meta } = record;
@@ -216,26 +320,33 @@ export async function saveOfflineMedia(
 }
 
 export async function getOfflineMedia(mediaId: string): Promise<OfflineMediaRecord | null> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openVaultDB();
+    db = await openVaultDB();
     const record = await new Promise<OfflineMediaRecord | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
+      const tx = db!.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(mediaId);
       req.onsuccess = () => resolve((req.result as OfflineMediaRecord | undefined) || null);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     return record;
   } catch {
     return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore
+    }
   }
 }
 
 export async function listOfflineMediaMeta(): Promise<OfflineMediaMeta[]> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openVaultDB();
+    db = await openVaultDB();
     const list = await new Promise<OfflineMediaMeta[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
+      const tx = db!.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const items: OfflineMediaMeta[] = [];
       const cursorReq = store.openCursor();
@@ -259,39 +370,109 @@ export async function listOfflineMediaMeta(): Promise<OfflineMediaMeta[]> {
       };
       cursorReq.onerror = () => reject(cursorReq.error);
     });
-    db.close();
     return list;
   } catch {
     return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore
+    }
   }
 }
 
 export async function deleteOfflineMedia(mediaId: string): Promise<void> {
   const db = await openVaultDB();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(mediaId);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Failed to remove offline media.'));
-  });
-  db.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const req = tx.objectStore(STORE_NAME).delete(mediaId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(classifyOfflineVaultError(tx.error || req.error));
+        tx.onabort = () => reject(classifyOfflineVaultError(tx.error || req.error));
+      } catch (err) {
+        reject(classifyOfflineVaultError(err));
+      }
+    });
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+  }
   notifyVaultUpdated();
 }
 
 export async function getVaultStorageSummary(): Promise<VaultStorageSummary> {
-  const items = await listOfflineMediaMeta();
+  let idbAvailable = typeof indexedDB !== 'undefined';
+  let items: OfflineMediaMeta[] = [];
+
+  if (idbAvailable) {
+    let db: IDBDatabase | null = null;
+    try {
+      db = await openVaultDB();
+      items = await new Promise<OfflineMediaMeta[]>((resolve, reject) => {
+        const tx = db!.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const rows: OfflineMediaMeta[] = [];
+        const cursorReq = store.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (cursor) {
+            const val = cursor.value as OfflineMediaRecord;
+            rows.push({
+              mediaId: val.mediaId,
+              title: val.title,
+              fileName: val.fileName,
+              mimeType: val.mimeType,
+              mediaKind: val.mediaKind,
+              sizeBytes: val.sizeBytes,
+              savedAt: val.savedAt,
+            });
+            cursor.continue();
+          } else {
+            resolve(rows);
+          }
+        };
+        cursorReq.onerror = () => reject(cursorReq.error);
+      });
+    } catch {
+      idbAvailable = false;
+      items = [];
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   const vaultBytes = items.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
 
   let browserUsageBytes: number | null = null;
   let browserQuotaBytes: number | null = null;
+  let browserAvailableBytes: number | null = null;
+  let estimateIsApproximate = false;
   let isPersisted = false;
 
   try {
     if (typeof navigator !== 'undefined' && navigator.storage) {
       if (navigator.storage.estimate) {
         const est = await navigator.storage.estimate();
-        if (typeof est.usage === 'number') browserUsageBytes = est.usage;
-        if (typeof est.quota === 'number') browserQuotaBytes = est.quota;
+        if (typeof est.usage === 'number' && Number.isFinite(est.usage)) {
+          browserUsageBytes = est.usage;
+        }
+        if (typeof est.quota === 'number' && Number.isFinite(est.quota)) {
+          browserQuotaBytes = est.quota;
+        }
+        if (browserQuotaBytes !== null && browserUsageBytes !== null) {
+          browserAvailableBytes = Math.max(0, browserQuotaBytes - browserUsageBytes);
+          estimateIsApproximate = true;
+        }
       }
       if (navigator.storage.persisted) {
         isPersisted = await navigator.storage.persisted();
@@ -306,6 +487,9 @@ export async function getVaultStorageSummary(): Promise<VaultStorageSummary> {
     vaultBytes,
     browserUsageBytes,
     browserQuotaBytes,
+    browserAvailableBytes,
+    estimateIsApproximate,
+    idbAvailable,
     isPersisted,
   };
 }

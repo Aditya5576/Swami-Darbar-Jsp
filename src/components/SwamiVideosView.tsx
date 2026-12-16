@@ -19,6 +19,7 @@ import {
   subscribeVaultChanges,
   validateMediaFile,
   formatBytes,
+  formatOfflineVaultError,
 } from '../utils/offlineMediaStore';
 import { OfflineMediaPlayer } from './OfflineMediaPlayer';
 import {
@@ -282,11 +283,9 @@ export const SwamiVideosView: React.FC<SwamiVideosViewProps> = ({ onOpenOfflineV
           : 'Saved to Offline Vault! You can now play this bhajan 100% offline.'
       );
       window.setTimeout(() => setSyncMessage(null), 4000);
-    } catch {
-      setSyncMessage(
-        language === 'mr' ? 'फाईल सेव्ह करताना अडचण आली.' : 'Could not save offline file.'
-      );
-      window.setTimeout(() => setSyncMessage(null), 3500);
+    } catch (err) {
+      setSyncMessage(formatOfflineVaultError(err, language));
+      window.setTimeout(() => setSyncMessage(null), 5000);
     } finally {
       setIsSavingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';

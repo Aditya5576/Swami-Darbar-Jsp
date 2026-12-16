@@ -14,15 +14,16 @@
 - **Explicit Release Approval & Sync Caution:** Never commit, push to GitHub, deploy, delete/restore files, modify `package.json` or `bun.lock` inconsistently, trigger billing, or alter `LATEST_RELEASE.version` (`src/data/releaseNotes.ts`) without explicit owner approval. Keep `.aistudio/private-archive/` outside `public/` and `dist/`, and do not assume AI Studio native GitHub sync honors every `.gitignore` rule automatically.
 
 ## 2. Production Safety & Preservation Contracts
-- **Zero Data Loss:** Never rename, remove, or incompatibly alter existing `localStorage` or `IndexedDB` keys/schemas:
-  - `swami_note_<YYYY-MM-DD>`, `swami_app_lang`, `swami_seen_release_key_v1`
-  - `swami_saramrut_*` (`parayan_mode`, `completed_adhyays`, `bookmark`, `last_read`, `reader_prefs`)
-  - `swami_stotra_reader_prefs_v1`, `swami_total_malas`, `swami_current_japa_count`
-  - `swami_daily_notif_settings`, `swami_custom_timer_state`, `swami_data_saver_preference_v1`
-  - `swami_offline_*`, `swami_core_calendar_precached_at`, `swami_kumudini_videos_cache_v1`, `swami_temple_gallery_cache_v1`
-  - IndexedDB `swami_offline_vault_v1` (`media_files`, `TARAK_MANTRA_MEDIA_ID = 'tarak_mantra_9f5E0fBuJdU'`) & `swami_notif_prefs_v1`
+- **Zero Data Loss & Clear Storage Separation:** Never rename, remove, or incompatibly alter any existing `localStorage`, `sessionStorage`, or `IndexedDB` keys/schemas. Keep device-local JSON backup/restore (`personalBackup.ts`, format `swami-darbar-personal-backup` v1, `<= 5 MiB` / `5 * 1024 * 1024` B aligned with browser storage contracts, self-validated export via `parseAndValidateBackupJson`, mandatory pre-restore safety snapshot abort, `conflict_changed` TOCTOU check, default `preserve` respecting explicit `0`/cleared states and separate Parayan modes vs confirmed `replace` with rollback) **strictly scoped to the Personal Backup Allowlist** below — never mixing app caches, settings, or media blobs into personal backup:
+  - **Personal Backup Allowlist (Exported & Restored Subset Only):**
+    - Daily notes (`swami_note_<YYYY-MM-DD>`), Japa counters (`swami_total_malas`, `swami_current_japa_count`), Saramrut Parayan & reader state (`swami_saramrut_parayan_mode`, `swami_saramrut_completed_adhyays`, `swami_saramrut_bookmark`, `swami_saramrut_last_read`, `swami_saramrut_reader_prefs`), Stotra reader preferences (`swami_stotra_reader_prefs_v1`).
+  - **Complete Remaining Application Storage Inventory (Explicitly EXCLUDED from Personal Backup):**
+    - App/UI prefs & release state: `swami_app_lang`, `swami_seen_release_key_v1`, `swami_data_saver_preference_v1`, `sessionStorage` `swami_offline_banner_dismissed_v1`
+    - Notification settings/timers: `swami_daily_notif_settings`, `swami_custom_timer_state`, IndexedDB `swami_notif_prefs_v1`
+    - API caches & offline status: `swami_kumudini_videos_cache_v1`, `swami_temple_gallery_cache_v1`, `swami_offline_seva_prepared_at`, `swami_offline_seva_prepared_status`, `swami_core_calendar_precached_at`
+    - Media Vault blobs & Workbox/manual SW caches: IndexedDB `swami_offline_vault_v1` (`media_files`, `TARAK_MANTRA_MEDIA_ID = 'tarak_mantra_9f5E0fBuJdU'`), Cache Storage (`swami-offline-seva-assets-v1`, `swami-core-calendar-data-v1`)
 - **Flex App-Shell Lock:** Preserve `#app-shell` (`fixed inset-0 h-dvh flex-col`), `#app-top-header`, `#app-scroll-container`, `#app-bottom-nav`, and `overflow-x-clip` on sticky reader containers (`SaramrutView`, `StotraSangrahView`). Never revert to document-body scroll with `position: fixed` bottom navigation.
-- **Offline & Low-Bandwidth Guarantees:** Keep bundled offline Saramrut, lazy 19-item `stotraCorpus`, WebAudio/Base64 chant audio, Data-Saver YouTube facades, and `swami-core-calendar-data-v1` precaching intact.
+- **Offline & Low-Bandwidth Guarantees:** Keep bundled offline Saramrut, lazy 19-item `stotraCorpus`, WebAudio/Base64 chant audio, Data-Saver YouTube facades, `swami-core-calendar-data-v1` precaching, and quota-safe IndexedDB media storage (never auto-deleting user media on quota errors) intact.
 - **Bilingual Integrity (`mr` / `en`):** Every user-facing string must support both Marathi and English via `src/utils/translations.ts` (key parity enforced by `npm run test`).
 - **2027+ Panchang Rule:** Never fabricate or silently alter religious calendar/tithi data; verified 2027 Panchang integration requires authoritative temple-approved data.
 - **Server & Secrets:** Never expose secrets in `src/`. Keep `server.ts` external proxies strictly allowlisted (YouTube RSS, Google Photos album/download).
