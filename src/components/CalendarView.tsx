@@ -16,6 +16,7 @@ import {
   Clock,
   Info,
 } from 'lucide-react';
+import { getDattaJayantiScheduleByDate } from '../data/dattaJayanti2026';
 
 interface CalendarViewProps {
   currentYear: number;
@@ -37,10 +38,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const { language, t, getDayName, getMonthName, formatDate } = useLanguage();
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [listFilter, setListFilter] = useState<'all' | 'festivals' | 'vrats'>('all');
+  const [monthDirection, setMonthDirection] = useState<'next' | 'prev' | 'fade'>('fade');
 
   const meta = getMonthMeta(currentMonth, currentYear);
   const grid = getMonthGrid(currentMonth, currentYear);
   const todayInfo = getTodayDateInfo();
+  const isDecember2026 = currentYear === 2026 && currentMonth === 12;
 
   // Active highlighted day in preview card
   const daysInMonth = getMonthDays(currentMonth, currentYear);
@@ -50,6 +53,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     daysInMonth[0];
 
   const handlePrevMonth = () => {
+    setMonthDirection('prev');
     if (currentMonth > 1) {
       onChangeMonth(currentMonth - 1);
     } else {
@@ -63,6 +67,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   };
 
   const handleNextMonth = () => {
+    setMonthDirection('next');
     if (currentMonth < 12) {
       onChangeMonth(currentMonth + 1);
     } else {
@@ -75,6 +80,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
   };
 
+  const handleSelectMonth = (nextMonth: number) => {
+    setMonthDirection(nextMonth >= currentMonth ? 'next' : 'prev');
+    onChangeMonth(nextMonth);
+  };
+
+  const handleSelectYear = (nextYear: number) => {
+    setMonthDirection(nextYear >= currentYear ? 'next' : 'prev');
+    onChangeYear(nextYear);
+  };
+
+  const handleChangeViewMode = (mode: 'grid' | 'list') => {
+    setMonthDirection('fade');
+    setViewMode(mode);
+  };
+
+  const monthTransitionClass =
+    monthDirection === 'next'
+      ? 'month-slide-next'
+      : monthDirection === 'prev'
+      ? 'month-slide-prev'
+      : 'nav-transition-fade';
+
   // Filtered days for the readable List / Agenda view
   const filteredListDays = daysInMonth.filter(d => {
     if (listFilter === 'all') return true;
@@ -86,14 +113,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   return (
     <div className="space-y-3 sm:space-y-4 max-w-full">
       {/* 1. Month & Year Navigation Card */}
-      <div className="rounded-2xl sm:rounded-3xl bg-white p-3 sm:p-4 shadow-xs border border-orange-200">
+      <div className="rounded-2xl sm:rounded-3xl bg-white p-3 sm:p-4 shadow-[0_6px_22px_-12px_rgba(154,52,18,0.18)] border border-orange-200/85">
         {/* Month Selector with Large Clear Header */}
         <div className="flex items-center justify-between gap-1 sm:gap-2">
           <button
             type="button"
             onClick={handlePrevMonth}
             aria-label="मागील महिना (Previous Month)"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-orange-50 hover:bg-orange-100 active:scale-90 text-orange-900 border border-orange-200 transition shadow-2xs shrink-0"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-orange-50/90 hover:bg-orange-100 active:scale-90 text-orange-900 border border-orange-200/90 transition-all duration-150 shadow-2xs shrink-0 cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -104,7 +131,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <div className="relative inline-flex items-center min-w-0 max-w-full">
                 <select
                   value={currentMonth}
-                  onChange={e => onChangeMonth(parseInt(e.target.value, 10))}
+                  onChange={e => handleSelectMonth(parseInt(e.target.value, 10))}
                   className="appearance-none cursor-pointer bg-transparent text-base sm:text-xl font-black text-orange-950 pl-1 pr-4 py-1 min-h-[40px] text-center focus:outline-none hover:text-orange-700 whitespace-nowrap truncate max-w-full"
                   aria-label="महिना निवडा"
                 >
@@ -125,8 +152,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <div className="relative inline-flex items-center shrink-0">
                 <select
                   value={currentYear}
-                  onChange={e => onChangeYear(parseInt(e.target.value, 10))}
-                  className="appearance-none cursor-pointer bg-orange-100 hover:bg-orange-200 text-orange-950 font-black text-base sm:text-sm pl-2 pr-4.5 py-1 min-h-[38px] rounded-lg border border-orange-300 focus:outline-none whitespace-nowrap tabular-nums"
+                  onChange={e => handleSelectYear(parseInt(e.target.value, 10))}
+                  className="appearance-none cursor-pointer bg-orange-100/90 hover:bg-orange-200/80 text-orange-950 font-black text-base sm:text-sm pl-2 pr-4.5 py-1 min-h-[38px] rounded-lg border border-orange-300/90 focus:outline-none whitespace-nowrap tabular-nums transition-colors"
                   aria-label="वर्ष निवडा"
                 >
                   {SUPPORTED_YEARS.map(yr => (
@@ -152,7 +179,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             type="button"
             onClick={handleNextMonth}
             aria-label="पुढील महिना (Next Month)"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-orange-50 hover:bg-orange-100 active:scale-90 text-orange-900 border border-orange-200 transition shadow-2xs shrink-0"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-orange-50/90 hover:bg-orange-100 active:scale-90 text-orange-900 border border-orange-200/90 transition-all duration-150 shadow-2xs shrink-0 cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -163,14 +190,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <span className="text-[11px] font-bold text-slate-500 hidden sm:inline whitespace-nowrap shrink-0">
             {language === 'mr' ? 'दृश्य प्रकार:' : 'View Mode:'}
           </span>
-          <div className="grid grid-cols-2 gap-1.5 flex-1 sm:flex-none min-w-0">
+          <div className="grid grid-cols-2 gap-1.5 flex-1 sm:flex-none min-w-0 p-0.5 rounded-xl bg-orange-50/80 border border-orange-200/60">
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
-              className={`min-h-[42px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap min-w-0 ${
+              onClick={() => handleChangeViewMode('grid')}
+              className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-150 active:scale-[0.98] whitespace-nowrap min-w-0 cursor-pointer ${
                 viewMode === 'grid'
-                  ? 'bg-orange-600 text-white shadow-xs'
-                  : 'bg-orange-50 text-orange-950 border border-orange-200 hover:bg-orange-100'
+                  ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-xs'
+                  : 'text-orange-950 hover:bg-orange-100/70'
               }`}
             >
               <CalendarIcon className="w-3.5 h-3.5 shrink-0" />
@@ -179,11 +206,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setViewMode('list')}
-              className={`min-h-[42px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap min-w-0 ${
+              onClick={() => handleChangeViewMode('list')}
+              className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-150 active:scale-[0.98] whitespace-nowrap min-w-0 cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-orange-600 text-white shadow-xs'
-                  : 'bg-orange-50 text-orange-950 border border-orange-200 hover:bg-orange-100'
+                  ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-xs'
+                  : 'text-orange-950 hover:bg-orange-100/70'
               }`}
             >
               <List className="w-3.5 h-3.5 shrink-0" />
@@ -215,13 +242,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       {/* VIEW MODE 1: CALENDAR GRID */}
       {viewMode === 'grid' && (
-        <div className="space-y-3 sm:space-y-4">
-          <div className="rounded-2xl sm:rounded-3xl bg-white p-2 sm:p-3.5 shadow-xs border border-orange-200 overflow-hidden relative">
+        <div key={`${currentYear}-${currentMonth}-grid`} className={`space-y-3 sm:space-y-4 ${monthTransitionClass}`}>
+          <div className="rounded-2xl sm:rounded-3xl bg-white p-2 sm:p-3.5 shadow-[0_6px_22px_-12px_rgba(154,52,18,0.18)] border border-orange-200/85 overflow-hidden relative">
             {/* Subtle Sacred Watermark of Shree Swami Samarth Jaysingpur Murti */}
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.05] select-none z-0">
               <img
                 src="/pwa-512x512.png"
                 alt=""
+                loading="lazy"
+                decoding="async"
                 className="w-64 h-64 sm:w-80 sm:h-80 object-contain filter grayscale contrast-125"
               />
             </div>
@@ -264,12 +293,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 const isToday = day.date === todayInfo.dateStr;
                 const isSelected = selectedDateStr === day.date;
                 const hasSavedNote = hasSavedDayNote(day.date);
+                const dattaEntry = day.isDattaJayantiSaptah
+                  ? getDattaJayantiScheduleByDate(day.date)
+                  : null;
+                const isMainDattaJayanti = Boolean(dattaEntry?.isMainJayanti);
 
                 // Base cell styles with high contrast
                 let cellBg = 'bg-white hover:bg-orange-50/80 border-slate-200';
                 let dateColor = day.dayOfWeek === 0 ? 'text-red-600' : 'text-slate-800';
 
-                if (day.isSwamiSpecial) {
+                if (isMainDattaJayanti) {
+                  cellBg = 'bg-gradient-to-br from-rose-700 via-pink-700 to-amber-600 border-amber-300 ring-2 ring-rose-500/80 shadow-sm';
+                  dateColor = 'text-white font-black';
+                } else if (day.isDattaJayantiSaptah) {
+                  cellBg = 'bg-gradient-to-br from-rose-100 via-amber-50 to-orange-100 border-rose-400 ring-1 ring-rose-300';
+                  dateColor = 'text-rose-950 font-black';
+                } else if (day.isSwamiSpecial) {
                   cellBg = 'bg-gradient-to-br from-amber-100 via-orange-100 to-amber-50 border-orange-400 ring-1 ring-orange-300';
                   dateColor = 'text-orange-950 font-black';
                 } else if (day.isEkadashi) {
@@ -288,10 +327,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
                 // Today & Selected highlights
                 if (isToday) {
-                  cellBg = `${cellBg} ring-2 ring-emerald-500 border-emerald-400 bg-emerald-50/50`;
+                  cellBg = `${cellBg} ring-2 ring-emerald-500 border-emerald-400 ${isMainDattaJayanti ? '' : 'bg-emerald-50/50'}`;
                 }
                 if (isSelected) {
-                  cellBg = 'bg-orange-100 border-orange-600 ring-2 ring-orange-500 shadow-xs';
+                  cellBg = isMainDattaJayanti
+                    ? 'bg-gradient-to-br from-rose-800 via-pink-800 to-amber-700 border-amber-200 ring-2 ring-amber-400 shadow-sm'
+                    : 'bg-orange-100 border-orange-600 ring-2 ring-orange-500 shadow-xs';
                 }
 
                 // Clean, unclipped Marathi Tithi (ALWAYS legible without truncation!)
@@ -303,21 +344,35 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     key={day.date}
                     type="button"
                     onClick={() => onSelectDay(day)}
-                    aria-label={`${day.dayOfMonth} ${getMonthName(meta.monthNumber)}, ${day.tithi}`}
+                    aria-label={`${day.dayOfMonth} ${getMonthName(meta.monthNumber)}, ${day.tithi}${dattaEntry ? `, ${dattaEntry.mainRitualMr}` : ''}`}
                     className={`relative flex flex-col justify-between p-1 sm:p-1.5 min-h-[56px] xs:min-h-[62px] sm:min-h-[76px] min-w-0 rounded-xl border text-left transition-all active:scale-95 overflow-hidden shadow-2xs ${cellBg}`}
                   >
                     {/* Top Row: Date Number & Auspicious Indicators */}
                     <div className="flex items-center justify-between gap-0.5 w-full leading-none min-w-0">
-                      <span className={`text-[11px] xs:text-xs sm:text-base font-black tabular-nums ${isToday ? 'text-emerald-700' : dateColor}`}>
+                      <span className={`text-[11px] xs:text-xs sm:text-base font-black tabular-nums ${isToday && !isMainDattaJayanti ? 'text-emerald-700' : dateColor}`}>
                         {day.dayOfMonth}
                       </span>
 
                       {/* Auspicious Icons */}
                       <div className="flex items-center gap-0.5 shrink-0">
-                        {day.isSwamiSpecial && (
+                        {day.isDattaJayantiSaptah ? (
+                          <span
+                            className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] font-black ${
+                              isMainDattaJayanti
+                                ? 'bg-amber-300 text-rose-950'
+                                : 'bg-rose-700 text-white'
+                            }`}
+                            title="श्रीदत्त जयंती सप्ताह"
+                          >
+                            ॐ
+                          </span>
+                        ) : day.isSwamiSpecial ? (
                           <span className="w-3.5 h-3.5 rounded-full bg-orange-600 text-white flex items-center justify-center text-[8px] font-black" title="स्वामी विशेष">
                             ॐ
                           </span>
+                        ) : null}
+                        {day.isEkadashi && day.isDattaJayantiSaptah && (
+                          <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0" title="एकादशी" />
                         )}
                         {day.isPournima && (
                           <span className="text-[10px] leading-none" title="पौर्णिमा">🌕</span>
@@ -337,7 +392,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     {/* Middle/Bottom: Compact Tithi (graceful truncate on narrow phones; full details below) */}
                     <div className="w-full mt-auto pt-0.5 space-y-0.5 text-center min-w-0">
                       <p className={`text-[9px] sm:text-[10.5px] font-bold leading-tight truncate whitespace-nowrap ${
-                        day.isSwamiSpecial
+                        isMainDattaJayanti
+                          ? 'text-amber-100 font-black'
+                          : day.isDattaJayantiSaptah
+                          ? 'text-rose-950 font-black'
+                          : day.isSwamiSpecial
                           ? 'text-orange-950 font-black'
                           : day.isEkadashi
                           ? 'text-purple-900 font-extrabold'
@@ -352,13 +411,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {tithiLabel}
                       </p>
 
-                      {hasFestival && (
+                      {dattaEntry ? (
+                        <div className="w-full flex items-center justify-center min-w-0">
+                          <span
+                            className={`inline-block max-w-full truncate px-1 py-0.2 rounded text-[7px] sm:text-[8.5px] font-black tracking-tighter whitespace-nowrap leading-tight shadow-2xs ${
+                              isMainDattaJayanti
+                                ? 'bg-amber-300 text-rose-950'
+                                : 'bg-rose-700 text-white'
+                            }`}
+                          >
+                            {language === 'mr' ? dattaEntry.gridBadgeMr : dattaEntry.gridBadgeEn}
+                          </span>
+                        </div>
+                      ) : hasFestival ? (
                         <div className="w-full flex items-center justify-center">
                           <span className="inline-block px-1 py-0.2 rounded bg-orange-600 text-white text-[7.5px] sm:text-[8.5px] font-black uppercase tracking-tighter whitespace-nowrap leading-tight shadow-2xs">
                             {language === 'mr' ? 'सण' : 'Utsav'}
                           </span>
                         </div>
-                      )}
+                      ) : null}
                     </div>
                   </button>
                 );
@@ -401,28 +472,40 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </button>
               </div>
 
-              {/* Major Festivals on this day */}
-              {activePreviewDay.festivals.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50 border border-orange-300">
-                  <span className="text-[10px] font-black uppercase text-orange-900 tracking-wider block mb-0.5">
-                    🪔 {language === 'mr' ? 'सण व उत्सव:' : 'Festivals & Occasions:'}
-                  </span>
-                  <div className="space-y-1">
-                    {activePreviewDay.festivals.map(f => (
-                      <div key={f.id}>
-                        <p className="text-xs sm:text-sm font-black text-orange-950">
-                          {language === 'en' ? f.titleEn : f.title}
+              {/* Datta Jayanti Summary or Concise Festivals on this day */}
+              {(() => {
+                const previewDatta = getDattaJayantiScheduleByDate(activePreviewDay.date);
+                if (previewDatta) {
+                  return (
+                    <div className="p-2.5 rounded-xl bg-rose-50/75 border border-rose-300 space-y-1 text-xs sm:text-sm leading-snug">
+                      <p className="text-slate-950 font-black">
+                        <span className="text-rose-800 font-bold mr-1">
+                          {language === 'mr' ? 'विधी:' : 'Ritual:'}
+                        </span>
+                        {language === 'mr' ? previewDatta.mainRitualMr : previewDatta.mainRitualEn}
+                      </p>
+                      <p className="text-amber-950 font-extrabold">
+                        <span className="text-rose-800 font-bold mr-1">
+                          {language === 'mr' ? 'वेळ:' : 'Time:'}
+                        </span>
+                        {language === 'mr' ? previewDatta.timingMr : previewDatta.timingEn}
+                      </p>
+                    </div>
+                  );
+                }
+                if (activePreviewDay.festivals.length === 0) return null;
+                return (
+                  <div className="p-2.5 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50 border border-orange-300">
+                    <div className="space-y-0.5">
+                      {activePreviewDay.festivals.map(f => (
+                        <p key={f.id} className="text-xs sm:text-sm font-black text-orange-950">
+                          🪔 {language === 'en' ? f.titleEn : f.title}
                         </p>
-                        {f.description && (
-                          <p className="text-[11px] text-slate-700 mt-0.5 leading-snug">
-                            {f.description}
-                          </p>
-                        )}
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Day Metrics Strip with Rahu Kaal */}
               {(() => {
@@ -472,19 +555,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   </div>
                 );
               })()}
-
-              {/* Swami Seva Advice */}
-              <div className="p-2 rounded-xl bg-amber-50/60 border border-amber-200 text-xs text-slate-800 leading-relaxed">
-                <strong className="text-orange-950 font-bold block mb-0.5">
-                  ✨ {t('sevaGuidance')}:
-                </strong>
-                {activePreviewDay.swamiGuidance}
-              </div>
             </div>
           )}
 
           {/* 3. Clean Legend Bar */}
-          <div className="rounded-2xl bg-white p-2.5 sm:p-3 shadow-xs border border-orange-100">
+          <div className="rounded-2xl bg-white p-2.5 sm:p-3 shadow-xs border border-orange-100 space-y-2">
+            {isDecember2026 && (
+              <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-rose-100 via-amber-50 to-orange-100 px-2.5 py-1.5 rounded-xl border border-rose-300 text-[11px] font-extrabold text-rose-950">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="w-3.5 h-3.5 rounded-full bg-rose-700 text-white flex items-center justify-center text-[8px] font-black shrink-0">
+                    ॐ
+                  </span>
+                  <span className="truncate">
+                    {language === 'mr'
+                      ? 'श्रीदत्त जयंती सप्ताह महामहोत्सव (१६ ते २४ डिसें. २०२६)'
+                      : 'Shree Datta Jayanti Saptah Highlight (16 – 24 Dec 2026)'}
+                  </span>
+                </div>
+                <span className="px-1.5 py-0.5 rounded bg-rose-700 text-white text-[9px] font-black whitespace-nowrap shrink-0">
+                  {language === 'mr' ? '९ दिवस' : '9 Days'}
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-6 gap-1.5 text-[10.5px] sm:text-xs font-bold text-slate-700">
               <div className="flex items-center gap-1.5 bg-emerald-50 p-1.5 rounded-xl border border-emerald-200">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-1 ring-emerald-300 shrink-0" />
@@ -524,7 +617,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       {/* VIEW MODE 2: MONTHLY LIST / AGENDA VIEW (Super Easy to Read!) */}
       {viewMode === 'list' && (
-        <div className="space-y-3">
+        <div key={`${currentYear}-${currentMonth}-list`} className={`space-y-3 ${monthTransitionClass}`}>
           {/* Filter Pills for List View */}
           <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
             {[
@@ -551,6 +644,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div className="space-y-2">
             {filteredListDays.map(d => {
               const isToday = d.date === todayInfo.dateStr;
+              const dattaEntry = d.isDattaJayantiSaptah ? getDattaJayantiScheduleByDate(d.date) : null;
               return (
                 <div
                   key={d.date}
@@ -558,6 +652,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   className={`cursor-pointer rounded-2xl bg-white p-3 sm:p-3.5 shadow-2xs border transition-all active:scale-98 ${
                     isToday
                       ? 'border-emerald-400 bg-emerald-50/30 ring-2 ring-emerald-500/50'
+                      : d.isDattaJayantiSaptah
+                      ? 'border-rose-400 bg-gradient-to-r from-rose-50/80 via-amber-50/40 to-white ring-1 ring-rose-200'
                       : d.isSwamiSpecial
                       ? 'border-orange-300 bg-orange-50/40'
                       : d.festivals.length > 0
@@ -571,6 +667,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       className={`w-12 h-12 rounded-xl flex flex-col items-center justify-center shrink-0 border shadow-2xs ${
                         isToday
                           ? 'bg-emerald-600 text-white border-emerald-700'
+                          : d.isDattaJayantiSaptah
+                          ? 'bg-gradient-to-br from-rose-700 to-amber-600 text-white border-rose-800'
                           : d.dayOfWeek === 0
                           ? 'bg-red-50 text-red-700 border-red-200'
                           : d.isSwamiSpecial
@@ -596,11 +694,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               {t('today')}
                             </span>
                           )}
-                          {d.isSwamiSpecial && (
+                          {dattaEntry ? (
+                            <span className="px-1.5 py-0.5 rounded-md bg-rose-700 text-white text-[8px] font-black whitespace-nowrap">
+                              {language === 'mr' ? dattaEntry.gridBadgeMr : dattaEntry.gridBadgeEn}
+                            </span>
+                          ) : d.isSwamiSpecial ? (
                             <span className="px-1.5 py-0.5 rounded-md bg-orange-600 text-white text-[8px] font-black whitespace-nowrap">
                               स्वामी विशेष
                             </span>
-                          )}
+                          ) : null}
                           {d.isEkadashi && (
                             <span className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white text-[8px] font-black whitespace-nowrap">
                               एकादशी
@@ -654,6 +756,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </div>
       )}
+
     </div>
   );
 };

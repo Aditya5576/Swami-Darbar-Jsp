@@ -224,10 +224,28 @@ export const SaramrutView: React.FC = () => {
   // Scroll restore or scroll-to-top when opening/switching an Adhyay
   useEffect(() => {
     if (activeAdhyayId === null) return;
+    if (typeof document !== 'undefined') {
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+        active.blur();
+      }
+    }
     const targetPct = pendingRestorePercentRef.current ?? 0;
     pendingRestorePercentRef.current = null;
 
     const timer = window.setTimeout(() => {
+      const scrollEl = document.getElementById('app-scroll-container');
+      if (scrollEl) {
+        if (targetPct > 2) {
+          const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
+          if (maxScroll > 0) {
+            scrollEl.scrollTo({ top: Math.round((targetPct / 100) * maxScroll), behavior: 'smooth' });
+            return;
+          }
+        }
+        scrollEl.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
       if (targetPct > 2) {
         const docHeight = document.documentElement.scrollHeight - window.innerHeight;
         if (docHeight > 0) {
@@ -235,7 +253,7 @@ export const SaramrutView: React.FC = () => {
           return;
         }
       }
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }, 40);
 
     return () => window.clearTimeout(timer);
@@ -245,6 +263,7 @@ export const SaramrutView: React.FC = () => {
   useEffect(() => {
     if (activeAdhyayId === null) return;
 
+    const scrollEl = document.getElementById('app-scroll-container');
     let rafId = 0;
     let saveTimeout = 0;
 
@@ -252,8 +271,11 @@ export const SaramrutView: React.FC = () => {
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
-        const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-        const pct = maxScroll > 0 ? Math.min(100, Math.max(0, Math.round((window.scrollY / maxScroll) * 100))) : 0;
+        const currentScroll = scrollEl ? scrollEl.scrollTop : window.scrollY;
+        const maxScroll = scrollEl
+          ? scrollEl.scrollHeight - scrollEl.clientHeight
+          : document.documentElement.scrollHeight - window.innerHeight;
+        const pct = maxScroll > 0 ? Math.min(100, Math.max(0, Math.round((currentScroll / maxScroll) * 100))) : 0;
         setScrollProgress(pct);
 
         window.clearTimeout(saveTimeout);
@@ -267,9 +289,10 @@ export const SaramrutView: React.FC = () => {
       });
     };
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    const target: EventTarget = scrollEl ?? window;
+    target.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
-      window.removeEventListener('scroll', handleScroll);
+      target.removeEventListener('scroll', handleScroll);
       if (rafId) window.cancelAnimationFrame(rafId);
       window.clearTimeout(saveTimeout);
     };
@@ -347,9 +370,9 @@ export const SaramrutView: React.FC = () => {
 
     return (
       <div ref={readerTopRef} className="space-y-3 pb-4">
-        {/* Compact Sticky Reader Bar (dynamically anchored to measured Header height — zero overlap/gap) */}
+        {/* Compact Sticky Reader Bar — sticks flush below Header inside #app-scroll-container */}
         <div
-          className={`sticky top-[var(--app-header-height,3.75rem)] z-20 rounded-2xl px-3 sm:px-4 border shadow-xs backdrop-blur-md transition-colors ${theme.topBar}`}
+          className={`sticky top-0 z-20 rounded-2xl px-3 sm:px-4 border shadow-xs backdrop-blur-md transition-colors ${theme.topBar}`}
         >
           <div className="flex items-center justify-between gap-2 min-h-[48px] py-1">
             <button

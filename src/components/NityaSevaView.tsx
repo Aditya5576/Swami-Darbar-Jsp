@@ -4,6 +4,7 @@ import { templeSound } from '../utils/audioChime';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { SwamiVideosView } from './SwamiVideosView';
+import { StotraSangrahView } from './StotraSangrahView';
 import { OfflineMediaPlayer } from './OfflineMediaPlayer';
 import {
   OfflineMediaRecord,
@@ -15,12 +16,10 @@ import {
 } from '../utils/offlineMediaStore';
 import {
   Volume2,
-  VolumeX,
   RotateCcw,
   Award,
   Sparkles,
   CheckCircle2,
-  BookOpen,
   Play,
   Pause,
   ExternalLink,
@@ -38,12 +37,11 @@ interface NityaSevaViewProps {
 export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault }) => {
   const { language, t } = useLanguage();
   const network = useNetworkStatus();
-  const [activeTab, setActiveTab] = useState<'japa' | 'tarak_mantra' | 'bhajan_videos' | 'aarti' | 'agnihotra' | 'atharvashirsha'>('japa');
+  const [activeTab, setActiveTab] = useState<'japa' | 'tarak_mantra' | 'stotra_sangrah' | 'bhajan_videos' | 'aarti' | 'agnihotra' | 'atharvashirsha'>('japa');
 
   // Japa Mala State
   const [japaCount, setJapaCount] = useState(0);
   const [totalMalas, setTotalMalas] = useState(0);
-  const [chantVoiceMode, setChantVoiceMode] = useState<'voice' | 'bell' | 'mute'>('voice');
   const [showCelebration, setShowCelebration] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resetFeedback, setResetFeedback] = useState<string | null>(null);
@@ -126,15 +124,9 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
     if (savedCount) {
       setJapaCount(parseInt(savedCount, 10) || 0);
     }
-    // Eagerly pre-decode chant audio buffer for instant zero-latency tapping
-    templeSound.preloadVoiceBuffer();
   }, []);
 
   const handleBeadClick = () => {
-    if (chantVoiceMode !== 'mute') {
-      templeSound.playSwamiChant(chantVoiceMode);
-    }
-
     const nextCount = japaCount + 1;
     if (nextCount >= 108) {
       setJapaCount(0);
@@ -143,9 +135,6 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
       setTotalMalas(newTotal);
       localStorage.setItem('swami_total_malas', String(newTotal));
       setShowCelebration(true);
-      if (chantVoiceMode !== 'mute') {
-        templeSound.playCompletionChime();
-      }
       setTimeout(() => setShowCelebration(false), 4500);
     } else {
       setJapaCount(nextCount);
@@ -170,9 +159,6 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
         ? 'Japa count and all malas reset to 0!'
         : 'Japa count reset to 0!'
     );
-    if (chantVoiceMode !== 'mute') {
-      templeSound.playBell(520, 0.3);
-    }
     setTimeout(() => setResetFeedback(null), 3000);
   };
 
@@ -189,9 +175,10 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
   return (
     <div className="space-y-3.5 sm:space-y-4">
       {/* Top Navigation Tabs */}
-      <div className="rounded-2xl sm:rounded-3xl bg-white p-2 sm:p-2.5 shadow-xs border border-orange-100 flex overflow-x-auto gap-1.5 scrollbar-none">
+      <div className="rounded-2xl sm:rounded-3xl bg-white/95 p-2 sm:p-2.5 shadow-[0_6px_22px_-12px_rgba(154,52,18,0.16)] border border-orange-200/75 flex overflow-x-auto gap-1.5 scrollbar-none">
         {[
           { id: 'japa', label: t('japaTab') },
+          { id: 'stotra_sangrah', label: t('stotraSangrahTab') },
           { id: 'tarak_mantra', label: t('tarakMantraTab') },
           { id: 'bhajan_videos', label: t('swamiVideosTab') },
           { id: 'aarti', label: t('aartiTab') },
@@ -202,10 +189,10 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id as any)}
-            className={`min-h-[44px] px-3.5 py-2 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all active:scale-95 shrink-0 ${
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-95 shrink-0 cursor-pointer ${
               activeTab === tab.id
-                ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-xs'
-                : 'bg-orange-50/70 hover:bg-orange-100/70 text-orange-950 border border-orange-200/50'
+                ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-sm'
+                : 'bg-orange-50/75 hover:bg-orange-100/80 text-orange-950 border border-orange-200/60'
             }`}
           >
             {tab.label}
@@ -213,11 +200,14 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
         ))}
       </div>
 
-      {/* Main Tab Content */}
-      {activeTab === 'bhajan_videos' ? (
+      {/* Main Tab Content with smooth GPU-composited fade-rise transition */}
+      <div key={activeTab} className="nav-transition-fade">
+      {activeTab === 'stotra_sangrah' ? (
+        <StotraSangrahView />
+      ) : activeTab === 'bhajan_videos' ? (
         <SwamiVideosView onOpenOfflineVault={onOpenOfflineVault} />
       ) : activeTab === 'japa' ? (
-        <div className="rounded-2xl sm:rounded-3xl bg-white p-4 sm:p-6 shadow-xs border border-orange-100 text-center space-y-4 sm:space-y-5">
+        <div className="rounded-2xl sm:rounded-3xl bg-white p-4 sm:p-6 shadow-[0_6px_22px_-12px_rgba(154,52,18,0.16)] border border-orange-200/75 text-center space-y-4 sm:space-y-5">
           {/* Header with Sacred Swami Samarth Darshan Medallion */}
           <div className="space-y-2">
             <div className="flex justify-center">
@@ -242,9 +232,6 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
                 ॥ श्री स्वामी समर्थ ॥
               </h2>
-              <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
-                {t('japaInstruction')}
-              </p>
             </div>
           </div>
 
@@ -371,65 +358,6 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                 <span>{t('reset')}</span>
               </button>
             </div>
-
-            {/* Row 2: Chant Voice Style Selector (Sweet Voice | Temple Bell | Mute) */}
-            <div className="grid grid-cols-[1fr_1fr_44px] gap-1 bg-amber-50/90 p-1 rounded-xl border border-amber-200 text-xs w-full">
-              <button
-                type="button"
-                onClick={() => {
-                  setChantVoiceMode('voice');
-                  templeSound.playSwamiChant('voice');
-                }}
-                className={`min-h-[44px] px-2 sm:px-3 py-1.5 rounded-lg font-bold transition-all text-xs whitespace-nowrap min-w-0 flex items-center justify-center gap-1.5 ${
-                  chantVoiceMode === 'voice'
-                    ? 'bg-orange-600 text-white shadow-xs'
-                    : 'text-amber-950 hover:bg-amber-100/70'
-                }`}
-                title={language === 'mr' ? 'मधुर नामजप स्वर (ऐकण्यासाठी टॅप करा)' : 'Sweet Chant Voice (Tap to hear sample)'}
-              >
-                <Volume2 className="w-3.5 h-3.5 text-inherit shrink-0" />
-                <span className="truncate">
-                  {language === 'mr' ? (
-                    <>
-                      <span className="sm:hidden">मधुर स्वर</span>
-                      <span className="hidden sm:inline">मधुर नामजप स्वर</span>
-                    </>
-                  ) : (
-                    'Sweet Voice'
-                  )}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setChantVoiceMode('bell');
-                  templeSound.playSwamiChant('bell');
-                }}
-                className={`min-h-[44px] px-2 sm:px-3 py-1.5 rounded-lg font-bold transition-all text-xs whitespace-nowrap min-w-0 flex items-center justify-center ${
-                  chantVoiceMode === 'bell'
-                    ? 'bg-orange-600 text-white shadow-xs'
-                    : 'text-amber-950 hover:bg-amber-100/70'
-                }`}
-                title={language === 'mr' ? 'मंद घंटानाद' : 'Temple Bell'}
-              >
-                <span className="truncate">{language === 'mr' ? 'घंटानाद' : 'Temple Bell'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setChantVoiceMode('mute')}
-                aria-label={language === 'mr' ? 'आवाज म्यूट' : 'Mute Sound'}
-                className={`min-w-[44px] min-h-[44px] rounded-lg font-bold transition-all text-xs flex items-center justify-center ${
-                  chantVoiceMode === 'mute'
-                    ? 'bg-slate-700 text-white shadow-xs'
-                    : 'text-slate-500 hover:bg-slate-200/70'
-                }`}
-                title={language === 'mr' ? 'आवाज म्यूट (केवळ व्हायब्रेशन)' : 'Mute Sound'}
-              >
-                <VolumeX className="w-4 h-4" />
-              </button>
-            </div>
           </div>
 
           {/* Inline Reset Confirmation Dialog (100% reliable inside iframe) */}
@@ -467,11 +395,6 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
               </div>
             </div>
           )}
-
-          {/* Devotional Note */}
-          <div className="rounded-2xl bg-orange-50/60 p-3 text-xs text-orange-950 leading-relaxed border border-orange-200/50">
-            {t('japaRule')}
-          </div>
         </div>
       ) : (
         /* Textual Stotras & Aarti View */
@@ -703,10 +626,6 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                     {tarakSaveFeedback}
                   </p>
                 )}
-
-                <p className="text-[11px] text-amber-100/90 text-center leading-snug">
-                  {t('tarakMantraAudioDesc')}
-                </p>
               </div>
             );
           })()}
@@ -717,33 +636,9 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
               {selectedSeva.textMr}
             </pre>
           </div>
-
-          {/* Meaning & Benefits */}
-          {selectedSeva.meaningMr && (
-            <div className="rounded-2xl bg-orange-50/60 p-3.5 border border-orange-200/60 text-xs sm:text-sm text-slate-800 space-y-1">
-              <h3 className="font-bold text-orange-950 flex items-center gap-1.5">
-                <BookOpen className="w-3.5 h-3.5 text-orange-700" />
-                <span>{t('meaningTitle')}</span>
-              </h3>
-              <p className="leading-relaxed text-slate-700">
-                {selectedSeva.meaningMr}
-              </p>
-            </div>
-          )}
-
-          {selectedSeva.benefitsMr && (
-            <div className="rounded-2xl bg-emerald-50/70 p-3.5 border border-emerald-200/60 text-xs sm:text-sm text-emerald-950 space-y-1">
-              <h3 className="font-bold text-emerald-900 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                <span>{t('benefitsTitle')}</span>
-              </h3>
-              <p className="leading-relaxed text-emerald-900">
-                {selectedSeva.benefitsMr}
-              </p>
-            </div>
-          )}
         </div>
       )}
+      </div>
     </div>
   );
 };

@@ -17,7 +17,6 @@ import {
   Check,
   Video,
   Mail,
-  Flame,
   Sprout,
   GraduationCap,
   HeartHandshake,
@@ -36,7 +35,7 @@ export const MuhuratAndSevaMargView: React.FC = () => {
 
   const handleCopyAddress = () => {
     navigator.clipboard.writeText(
-      `${GURUPITH_INFO.localKendra}\nपत्ता: ${GURUPITH_INFO.localKendraAddress}\nसंपर्क: +91 99604 01550 / +91 91725 38720\nईमेल: ${GURUPITH_INFO.email}\nGoogle Maps: ${GURUPITH_INFO.mapShareUrl}\nDaily Online Seva Meet: ${GURUPITH_INFO.onlineSevaMeetUrl}`
+      `${GURUPITH_INFO.localKendra}\nपत्ता: ${GURUPITH_INFO.localKendraAddress}\nसंपर्क: गोवर्धन दबडे (Anna) +91 99604 01550 / +91 91725 38720\nईमेल: ${GURUPITH_INFO.email}\nInstagram: ${GURUPITH_INFO.instagramUrl}\nGoogle Maps: ${GURUPITH_INFO.mapShareUrl}\nDaily Online Seva Meet: ${GURUPITH_INFO.onlineSevaMeetUrl}`
     );
     setAddressCopied(true);
     setTimeout(() => setAddressCopied(false), 2500);
@@ -45,7 +44,7 @@ export const MuhuratAndSevaMargView: React.FC = () => {
   return (
     <div className="space-y-4 max-w-full">
       {/* Sub Tabs - Clean horizontally scrollable bar matching Daily Seva */}
-      <div className="rounded-2xl bg-white p-1.5 sm:p-2 shadow-xs border border-orange-100 flex overflow-x-auto gap-1.5 scrollbar-none">
+      <div className="rounded-2xl bg-white/95 p-1.5 sm:p-2 shadow-[0_6px_22px_-12px_rgba(154,52,18,0.16)] border border-orange-200/75 flex overflow-x-auto gap-1.5 scrollbar-none">
         {[
           { id: 'gurupith' as const, label: t('gurupithSubTab') },
           { id: 'gallery' as const, label: t('gallerySubTab') },
@@ -56,10 +55,10 @@ export const MuhuratAndSevaMargView: React.FC = () => {
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id)}
-            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all active:scale-95 shrink-0 ${
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-95 shrink-0 cursor-pointer ${
               activeTab === tab.id
-                ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-xs'
-                : 'bg-orange-50/70 hover:bg-orange-100 text-orange-950 border border-orange-200/50'
+                ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-sm'
+                : 'bg-orange-50/75 hover:bg-orange-100/80 text-orange-950 border border-orange-200/60'
             }`}
           >
             {tab.label}
@@ -67,6 +66,7 @@ export const MuhuratAndSevaMargView: React.FC = () => {
         ))}
       </div>
 
+      <div key={activeTab} className="nav-transition-fade">
       {/* Temple Darshan Photo Gallery Tab */}
       {activeTab === 'gallery' && <TempleGalleryView />}
 
@@ -99,6 +99,8 @@ export const MuhuratAndSevaMargView: React.FC = () => {
                 <img
                   src="/assets/aistudio/img_2912_1024_edcd846d.jpg"
                   alt="श्री स्वामी समर्थ प्रत्यक्ष मूर्ती दर्शन, जयसिंगपूर दरबार"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover object-[center_30%] group-hover:scale-105 transition-transform duration-500"
                 />
 
@@ -112,13 +114,6 @@ export const MuhuratAndSevaMargView: React.FC = () => {
                     <span>{language === 'mr' ? 'पूर्ण दर्शन घेण्यासाठी टॅप करा' : 'Tap for full screen darshan'}</span>
                   </span>
                 </div>
-              </div>
-
-              {/* Devotional Mahamantra Ribbon */}
-              <div className="text-center py-2 px-3 rounded-xl bg-amber-100/70 border border-amber-200">
-                <p className="text-xs sm:text-sm font-extrabold text-orange-950 tracking-tight leading-snug">
-                  ॥ अनंतकोटी ब्रह्मांडनायक राजाधिराज योगीराज सद्गुरु श्री स्वामी समर्थ महाराज की जय ॥
-                </p>
               </div>
             </div>
 
@@ -144,14 +139,6 @@ export const MuhuratAndSevaMargView: React.FC = () => {
               </div>
             </div>
 
-            {/* Spiritual Focus Banner */}
-            <div className="p-2.5 rounded-xl bg-orange-50/80 border border-orange-200/70 text-xs text-orange-950 leading-relaxed">
-              <strong className="text-orange-900 block font-bold mb-0.5">
-                {t('spiritualFocusTitle')}:
-              </strong>
-              {language === 'mr' ? GURUPITH_INFO.spiritualFocusMr : GURUPITH_INFO.spiritualFocusEn}
-            </div>
-
             {/* Address & Contact Box */}
             <div className="p-3 sm:p-3.5 rounded-2xl bg-white border border-orange-100 space-y-2.5 text-xs text-slate-700 overflow-hidden">
               <div className="flex items-start gap-2">
@@ -175,7 +162,7 @@ export const MuhuratAndSevaMargView: React.FC = () => {
                       >
                         <div className="min-w-0 flex-1">
                           <p className="text-[11px] font-semibold text-slate-700 truncate">
-                            {language === 'mr' ? 'श्री गोवर्धन डबाडे (अण्णा)' : 'Shri Govardhan Dabade (Anna)'}
+                            {language === 'mr' ? 'गोवर्धन दबडे (Anna)' : 'Govardhan Dabade (Anna)'}
                           </p>
                           <span className="text-xs sm:text-sm font-black text-orange-950 font-mono tracking-wide block mt-0.5 whitespace-nowrap">
                             +91 99604 01550
@@ -193,7 +180,7 @@ export const MuhuratAndSevaMargView: React.FC = () => {
                       >
                         <div className="min-w-0 flex-1">
                           <p className="text-[11px] font-semibold text-slate-700 truncate">
-                            {language === 'mr' ? 'कार्यालय संपर्क (जयसिंगपूर दरबार)' : 'Office Contact (Jaysingpur Darbar)'}
+                            {language === 'mr' ? 'दरबार कार्यालय संपर्क' : 'Darbar Office Contact'}
                           </p>
                           <span className="text-xs sm:text-sm font-black text-orange-950 font-mono tracking-wide block mt-0.5 whitespace-nowrap">
                             +91 91725 38720
@@ -206,6 +193,47 @@ export const MuhuratAndSevaMargView: React.FC = () => {
                       </a>
                     </div>
                   </div>
+                </div>
+
+                {/* Official Instagram Link */}
+                <div className="pt-2 border-t border-slate-100">
+                  <a
+                    href={GURUPITH_INFO.instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 p-2 sm:p-2.5 rounded-xl bg-gradient-to-r from-pink-50 via-rose-50 to-amber-50 hover:from-pink-100 hover:to-amber-100 border border-rose-200 transition group w-full min-w-0"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-500 via-rose-500 to-fuchsia-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                        <svg
+                          className="w-4 h-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                          <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                          <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                        </svg>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold text-slate-900 truncate">
+                          Instagram
+                        </p>
+                        <span className="text-xs font-extrabold text-rose-800 block truncate">
+                          {GURUPITH_INFO.instagramHandle}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 text-white font-bold text-[11px] shrink-0 shadow-2xs whitespace-nowrap">
+                      <span>{language === 'mr' ? 'पहा' : 'Follow'}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </span>
+                  </a>
                 </div>
 
                 {/* Email */}
@@ -300,24 +328,6 @@ export const MuhuratAndSevaMargView: React.FC = () => {
                 )}
               </button>
             </div>
-
-            {/* Key Seva Activities & Special Events */}
-            <div className="space-y-2 pt-1">
-              <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs text-slate-800 leading-relaxed">
-                <strong className="text-orange-950 font-extrabold">
-                  {language === 'mr' ? 'दैनिक नित्य सेवा: ' : 'Daily Seva: '}
-                </strong>
-                {GURUPITH_INFO.localActivitiesMr}
-              </div>
-
-              <div className="p-3 rounded-xl bg-orange-50/80 border border-orange-200/80 text-xs text-slate-800 leading-relaxed">
-                <strong className="text-orange-950 font-extrabold flex items-center gap-1 mb-0.5">
-                  <Flame className="w-3.5 h-3.5 text-orange-600" />
-                  <span>{t('specialEventsTitle')}:</span>
-                </strong>
-                {language === 'mr' ? GURUPITH_INFO.specialEventsMr : GURUPITH_INFO.specialEventsEn}
-              </div>
-            </div>
           </div>
 
           {/* Aarti & Daily Schedule Card */}
@@ -326,18 +336,18 @@ export const MuhuratAndSevaMargView: React.FC = () => {
               <Clock className="w-4 h-4 text-orange-600" />
               <span>{t('aartiScheduleTitle')}</span>
             </h4>
-            <div className="grid grid-cols-2 gap-2 text-slate-700 font-medium">
+            <div className="grid grid-cols-1 xs:grid-cols-2 gap-2 text-slate-700 font-medium">
               {GURUPITH_INFO.aartiTimings.map((a, i) => (
-                <div key={i} className="p-2 rounded-xl bg-orange-50/70 border border-orange-100 min-w-0">
-                  <strong className="text-orange-950 block text-[11px] truncate whitespace-nowrap">{a.name}</strong>
-                  <span className="text-slate-800 font-bold block truncate whitespace-nowrap">{a.time}</span>
+                <div key={i} className="p-2.5 rounded-xl bg-orange-50/70 border border-orange-100 min-w-0">
+                  <strong className="text-orange-950 block text-xs leading-snug">
+                    {language === 'mr' ? a.nameMr : a.nameEn}
+                  </strong>
+                  <span className="text-amber-900 font-bold block text-[11px] mt-0.5 whitespace-nowrap">
+                    {language === 'mr' ? a.timeMr : a.timeEn}
+                  </span>
                 </div>
               ))}
             </div>
-            <p className="text-slate-700 pt-1 text-[11px] leading-relaxed">
-              <strong className="text-orange-900">{t('freeMahaprasad')}</strong>{' '}
-              {language === 'mr' ? GURUPITH_INFO.mahaPrasadTimings : (GURUPITH_INFO.mahaPrasadTimingsEn || GURUPITH_INFO.mahaPrasadTimings)}
-            </p>
           </div>
         </div>
       )}
@@ -466,6 +476,7 @@ export const MuhuratAndSevaMargView: React.FC = () => {
           </div>
         </div>
       )}
+      </div>
 
       {/* Full-Screen Direct Murti Darshan Modal */}
       {showFullDarshan && (

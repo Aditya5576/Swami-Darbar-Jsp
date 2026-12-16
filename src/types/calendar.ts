@@ -44,6 +44,7 @@ export interface DayData {
   isAmavasya?: boolean;
   isGuruPushya?: boolean;
   isSwamiSpecial?: boolean;
+  isDattaJayantiSaptah?: boolean;
   isHoliday?: boolean;
   moonriseTime?: string;
   festivals: FestivalEvent[];

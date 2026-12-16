@@ -304,6 +304,13 @@ export async function streamBoundedImageDownload(
     if (reader) {
       void reader.cancel().catch(() => {});
     }
+    if (!clientDisconnected && !res.writableEnded && !res.destroyed) {
+      if (!res.headersSent) {
+        res.status(504).json({ error: 'Photo download timed out' });
+      } else {
+        res.destroy(new Error('UPSTREAM_TIMEOUT'));
+      }
+    }
   }, timeoutMs);
 
   try {
@@ -413,15 +420,27 @@ export async function streamBoundedImageDownload(
       }
     }
 
-    if (!clientDisconnected && !timedOut && !exceededLimit && !res.writableEnded) {
-      if (!res.headersSent) {
+    if (!clientDisconnected && !res.writableEnded && !res.destroyed) {
+      if (exceededLimit) {
+        if (!res.headersSent) {
+          res.status(413).json({ error: 'Photo exceeds maximum allowed download size' });
+        } else {
+          res.destroy();
+        }
+      } else if (timedOut) {
+        if (!res.headersSent) {
+          res.status(504).json({ error: 'Photo download timed out' });
+        } else {
+          res.destroy();
+        }
+      } else if (!res.headersSent) {
         res.status(502).json({ error: 'Empty upstream photo response' });
       } else {
         res.end();
       }
     }
   } catch {
-    if (clientDisconnected) {
+    if (clientDisconnected || res.writableEnded || res.destroyed) {
       return;
     }
     if (exceededLimit) {
@@ -673,8 +692,26 @@ export class ErrorOverlay extends HTMLElement {}
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir, { maxAge: '1d' }));
+    // Hashed Vite JS/CSS bundles are safe to cache immutably for 1 year on mobile/low networks
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '365d',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '7d',
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('sw-custom.js')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

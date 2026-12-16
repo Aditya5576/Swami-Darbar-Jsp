@@ -14,18 +14,20 @@
     <meta name="twitter:card" content="summary_large_image" />
 
     <!-- PWA & Mobile Meta Tags for Android & iOS -->
-    <meta name="theme-color" content="#ea580c" />
+    <meta name="theme-color" content="#7c2d12" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="स्वामी समर्थ दिनदर्शिका" />
     <meta name="application-name" content="स्वामी समर्थ सेवा केंद्र" />
     <meta name="format-detection" content="telephone=no" />
 
-    <!-- Icons -->
+    <!-- Icons & Responsive High-Priority WebP Splash Preload (~13KB mobile WebP for instant 2G/3G paint) -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" as="image" type="image/webp" media="(max-width: 639px)" href="/splash-murti-mobile.webp" fetchpriority="high" />
+    <link rel="preload" as="image" type="image/webp" media="(min-width: 640px)" href="/splash-murti-opt.webp" fetchpriority="high" />
 
     <!-- Typography: Non-blocking load for instant startup on 2G/3G and offline networks -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -45,17 +47,21 @@
   </head>
   <body class="bg-amber-50/50 text-slate-800 antialiased font-['Poppins','Baloo_2',sans-serif] selection:bg-orange-200 selection:text-orange-950">
     <div id="root">
-      <div style="position:fixed;inset:0;background:radial-gradient(circle at 50% 38%, #b45309 0%, #9a3412 35%, #7c2d12 70%, #451a03 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9999;color:white;padding:24px;text-align:center;">
-        <div style="width:160px;height:160px;border-radius:9999px;padding:6px;background:linear-gradient(to bottom, #fde68a, #fbbf24, #d97706);box-shadow:0 20px 25px -5px rgba(0,0,0,0.6);margin-bottom:20px;overflow:hidden;">
-          <img src="/assets/aistudio/img_2912_1024_edcd846d.jpg" alt="श्री स्वामी समर्थ" style="width:100%;height:100%;object-fit:cover;object-position:top;border-radius:9999px;" onerror="this.src='/pwa-512x512.png'" />
+      <div style="position:fixed;inset:0;background:radial-gradient(circle at 50% 35%, #c2410c 0%, #9a3412 36%, #7c2d12 72%, #3b1304 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9999;color:white;padding:24px;text-align:center;">
+        <div style="width:152px;height:152px;border-radius:9999px;padding:5px;background:linear-gradient(to bottom, #fef08a, #fbbf24, #d97706);box-shadow:0 20px 35px -10px rgba(0,0,0,0.65);margin-bottom:18px;overflow:hidden;">
+          <picture style="display:block;width:100%;height:100%;">
+            <source media="(max-width: 639px)" srcset="/splash-murti-mobile.webp" type="image/webp" />
+            <source media="(min-width: 640px)" srcset="/splash-murti-opt.webp" type="image/webp" />
+            <img src="/splash-murti-opt.jpg" alt="श्री स्वामी समर्थ" width="142" height="142" fetchpriority="high" decoding="sync" style="width:100%;height:100%;object-fit:cover;object-position:top;border-radius:9999px;" onerror="this.src='/pwa-512x512.png'" />
+          </picture>
         </div>
-        <h1 style="font-size:24px;font-weight:900;color:#fef3c7;margin:0 0 6px 0;letter-spacing:-0.02em;">श्री स्वामी समर्थ सेवा केंद्र</h1>
-        <p style="font-size:15px;font-weight:800;color:#fcd34d;margin:0 0 16px 0;">सेवा दरबार, जयसिंगपूर</p>
-        <div style="padding:6px 16px;border-radius:16px;background:rgba(0,0,0,0.25);border:1px solid rgba(251,191,36,0.3);margin-bottom:24px;">
-          <p style="font-size:13px;font-weight:700;color:#fde68a;margin:0;">"भिऊ नकोस मी तुझ्या पाठीशी आहे"</p>
+        <h1 style="font-size:23px;font-weight:900;color:#fef3c7;margin:0 0 5px 0;letter-spacing:-0.02em;">श्री स्वामी समर्थ सेवा केंद्र</h1>
+        <p style="font-size:14px;font-weight:800;color:#fcd34d;margin:0 0 14px 0;">सेवा दरबार, जयसिंगपूर</p>
+        <div style="padding:6px 16px;border-radius:14px;background:rgba(0,0,0,0.28);border:1px solid rgba(251,191,36,0.32);margin-bottom:20px;">
+          <p style="font-size:12.5px;font-weight:700;color:#fde68a;margin:0;">"भिऊ नकोस मी तुझ्या पाठीशी आहे"</p>
         </div>
-        <div style="width:180px;height:4px;border-radius:9999px;background:rgba(0,0,0,0.3);overflow:hidden;">
-          <div style="width:50%;height:100%;background:linear-gradient(to right, #fde68a, #f59e0b);border-radius:9999px;"></div>
+        <div style="width:168px;height:4px;border-radius:9999px;background:rgba(0,0,0,0.35);overflow:hidden;">
+          <div style="width:65%;height:100%;background:linear-gradient(to right, #fef08a, #f59e0b);border-radius:9999px;"></div>
         </div>
       </div>
     </div>

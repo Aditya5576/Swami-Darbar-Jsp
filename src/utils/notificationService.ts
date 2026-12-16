@@ -22,7 +22,7 @@ export interface NotificationCapabilities {
 
 export interface AlarmScheduleResult {
   scheduledCount: number;
-  status: 'scheduled' | 'permission_denied' | 'unsupported' | 'failed';
+  status: 'scheduled' | 'permission_denied' | 'unsupported' | 'no_service_worker' | 'failed';
   error?: string;
 }
 
@@ -437,14 +437,59 @@ function postMessageWithReply(
   });
 }
 
+async function getReadyServiceWorkerRegistrationBounded(
+  timeoutMs = 2500
+): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+
+  try {
+    if (typeof navigator.serviceWorker.getRegistration === 'function') {
+      const existing = await Promise.race([
+        navigator.serviceWorker.getRegistration(),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), timeoutMs)),
+      ]);
+      if (existing?.active) {
+        return existing;
+      }
+    }
+  } catch {
+    // Fall through to bounded ready race
+  }
+
+  const readyPromise = navigator.serviceWorker.ready;
+  if (!readyPromise || typeof readyPromise.then !== 'function') {
+    return null;
+  }
+
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const reg = await Promise.race([
+      readyPromise,
+      new Promise<null>((resolve) => {
+        timerId = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    return reg && reg.active ? reg : reg;
+  } catch {
+    return null;
+  } finally {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+  }
+}
+
 /**
  * Best-effort future daily notification scheduling where TimestampTrigger is supported.
- * Explicitly distinguishes permission denied, unsupported browser capability, and rejected registration.
+ * Explicitly distinguishes permission denied, unsupported browser capability, timed-out worker activation, and rejected registration.
  */
 export async function scheduleFutureDailyAlarms(
   daysAhead = 7,
   time = '06:00',
-  lang: 'mr' | 'en' = 'mr'
+  lang: 'mr' | 'en' = 'mr',
+  swReadyTimeoutMs = 2500
 ): Promise<AlarmScheduleResult> {
   if (typeof window === 'undefined' || !isNotificationSupported()) {
     return { scheduledCount: 0, status: 'unsupported' };
@@ -469,7 +514,10 @@ export async function scheduleFutureDailyAlarms(
   }
 
   try {
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await getReadyServiceWorkerRegistrationBounded(swReadyTimeoutMs);
+    if (!registration) {
+      return { scheduledCount: 0, status: 'no_service_worker' };
+    }
     const [hours, minutes] = time.split(':').map(Number);
     let count = 0;
     let lastFailureReason: 'permission_denied' | 'unsupported' | 'failed' | undefined;
@@ -553,7 +601,8 @@ export async function scheduleFutureDailyAlarms(
 
 export async function testBackgroundNotification(
   delaySeconds = 5,
-  lang: 'mr' | 'en' = 'mr'
+  lang: 'mr' | 'en' = 'mr',
+  swReadyTimeoutMs = 2500
 ): Promise<BackgroundTestResult> {
   if (typeof window === 'undefined' || !isNotificationSupported()) {
     return { ok: false, reason: 'unsupported' };
@@ -568,7 +617,7 @@ export async function testBackgroundNotification(
   }
 
   try {
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await getReadyServiceWorkerRegistrationBounded(swReadyTimeoutMs);
     if (!registration?.active) {
       return { ok: false, reason: 'no_service_worker' };
     }

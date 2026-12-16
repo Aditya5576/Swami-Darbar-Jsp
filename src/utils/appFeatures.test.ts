@@ -13,6 +13,7 @@ import {
   getMultiYearMonthDays,
 } from './calendarMultiYear';
 import { calculateRahuKaal, getDayByDate, searchYear } from './calendarLogic';
+import { GURUPITH_INFO } from '../data/calendar2026Data';
 import { TRANSLATIONS } from './translations';
 import {
   SARAMRUT_ADHYAYS,
@@ -44,9 +45,24 @@ import {
 } from './dayNotesStorage';
 import { streamBoundedImageDownload } from '../../server';
 import {
+  STOTRA_INDEX,
+  STOTRA_CATEGORIES,
+  filterStotras,
+} from '../data/stotraIndex';
+import { STOTRA_CORPUS, getStotraContent } from '../data/stotraCorpus';
+import {
+  DEFAULT_STOTRA_READER_PREFS,
+  loadStotraReaderPrefs,
+  saveStotraReaderPrefs,
+} from './stotraPrefsStorage';
+import {
   validateMediaFile,
   formatBytes,
   prepareOfflineSevaApp,
+  precacheCoreCalendarData,
+  CALENDAR_PRECACHE_CACHE_NAME,
+  CALENDAR_PRECACHE_SNAPSHOT_URL,
+  CORE_CALENDAR_PRECACHE_URLS,
 } from './offlineMediaStore';
 
 import { LanguageProvider } from '../context/LanguageContext';
@@ -69,6 +85,14 @@ import { SplashScreen } from '../components/SplashScreen';
 import { WhatsNewModal } from '../components/WhatsNewModal';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
+import { DattaJayantiPosterModal } from '../components/DattaJayantiPosterModal';
+import { StotraSangrahView } from '../components/StotraSangrahView';
+import {
+  DATTA_JAYANTI_2026_INFO,
+  DATTA_JAYANTI_2026_DAYS,
+  getDattaJayantiScheduleByDate,
+  isDattaJayanti2026Date,
+} from '../data/dattaJayanti2026';
 import {
   LATEST_RELEASE,
   hasUnreadRelease,
@@ -929,10 +953,20 @@ describe('Mobile Responsive, Safe-Area, Zero-Overlap & iOS/Android Guardrails', 
     const bottomNavSrc = readProjectFile('src/components/BottomNav.tsx');
     const offlineBannerSrc = readProjectFile('src/components/OfflineIndicator.tsx');
     const saramrutSrc = readProjectFile('src/components/SaramrutView.tsx');
+    const stotraSrc = readProjectFile('src/components/StotraSangrahView.tsx');
     const gallerySrc = readProjectFile('src/components/TempleGalleryView.tsx');
+    const cssSrc = readProjectFile('src/index.css');
 
     // No broken Tailwind v4 color tokens
     assert.ok(!headerSrc.includes('orange-850'), 'Header must not use invalid Tailwind token orange-850');
+
+    // Bulletproof Flex App-Shell architecture: prevents iOS Safari / PWA BottomNav mid-screen detachment
+    assert.ok(appSrc.includes('id="app-shell"') && appSrc.includes('fixed inset-0 h-dvh'), 'App must use fixed inset-0 h-dvh Flex App-Shell');
+    assert.ok(appSrc.includes('id="app-scroll-container"') && appSrc.includes('flex-1 min-h-0 overflow-y-auto'), 'App must isolate scrolling inside flex-1 min-h-0 #app-scroll-container');
+    assert.ok(!bottomNavSrc.includes('fixed bottom-0'), 'BottomNav must be a flex-none shell child (not fixed bottom-0) so it never detaches mid-scroll on iOS');
+    assert.ok(bottomNavSrc.includes('shrink-0'), 'BottomNav must use shrink-0 inside the App-Shell');
+    assert.ok(!headerSrc.includes('sticky top-0'), 'Header must be a flex-none shell child (not sticky top-0) so it never scrolls off-screen on iOS');
+    assert.ok(headerSrc.includes('shrink-0'), 'Header must use shrink-0 inside the App-Shell');
 
     // Dynamic ResizeObserver height coordination
     assert.ok(appSrc.includes('ResizeObserver'), 'App must measure real header/bottom-nav heights with ResizeObserver');
@@ -965,14 +999,28 @@ describe('Mobile Responsive, Safe-Area, Zero-Overlap & iOS/Android Guardrails', 
       'OfflineIndicator must not use hardcoded md:bottom-[calc(1.5rem...)] that overlaps BottomNav on landscape phones'
     );
 
-    // SaramrutView sticky toolbar must dynamically track measured header height
+    // SaramrutView & StotraSangrahView sticky toolbars stick cleanly at top-0 inside #app-scroll-container
     assert.ok(
-      saramrutSrc.includes('top-[var(--app-header-height'),
-      'SaramrutView sticky bar must track dynamic --app-header-height'
+      saramrutSrc.includes('sticky top-0 z-20') && saramrutSrc.includes('app-scroll-container'),
+      'SaramrutView sticky bar and scroll progress must bind to #app-scroll-container'
     );
     assert.ok(
       !saramrutSrc.includes('top-[calc(3.5rem'),
       'SaramrutView must not hardcode 3.5rem header height'
+    );
+    assert.ok(
+      stotraSrc.includes('overflow-x-clip') && stotraSrc.includes('sticky top-0 z-20'),
+      'StotraSangrahView reader must use overflow-x-clip (not overflow-hidden) so sticky toolbar works cleanly'
+    );
+
+    // Nav transitions must NOT keep a permanent transform containing block after finishing
+    assert.ok(
+      !cssSrc.includes('navEnterFromRight 185ms cubic-bezier(0.16, 1, 0.3, 1) both'),
+      'nav-transition-forward must use backwards fill-mode, not both'
+    );
+    assert.ok(
+      !cssSrc.includes('will-change: transform, opacity'),
+      'Tab transitions must not keep permanent will-change: transform on scroll ancestors'
     );
 
     // TempleGalleryView slideshow controls must remain crisp on a single row without awkward wrapping
@@ -1036,6 +1084,7 @@ describe('Mobile Responsive, Safe-Area, Zero-Overlap & iOS/Android Guardrails', 
       'src/components/SplashScreen.tsx',
       'src/components/PWAInstallButton.tsx',
       'src/components/WhatsNewModal.tsx',
+      'src/components/DattaJayantiPosterModal.tsx',
     ];
 
     for (const file of modalFiles) {
@@ -1582,6 +1631,908 @@ describe('Kodex Audit Remediation (CAL-01, REL-01, REM-01, MED-01, DEV-01)', () 
       'clean script should use Node cross-platform fs.rmSync'
     );
   });
+
+  it('MED-02: completes or terminates downstream HTTP response when upstream stalls after headers or after first chunk', async () => {
+    const app = express();
+
+    // Case A: Upstream returns 200 image headers with a ReadableStream that never yields any bytes
+    app.get('/stalled-after-headers', (req, res) =>
+      streamBoundedImageDownload(req, res, {
+        url: 'https://example.invalid/stalled-headers.jpg',
+        fileNamePrefix: 'stalled-headers',
+        maxBytes: 1024,
+        timeoutMs: 50,
+        fetchImpl: (async () =>
+          new Response(
+            new ReadableStream({
+              start() {
+                // Intentionally never enqueue or close
+              },
+            }),
+            {
+              status: 200,
+              headers: { 'content-type': 'image/jpeg' },
+            }
+          )) as typeof fetch,
+      })
+    );
+
+    // Case B: Upstream sends 1 chunk (so downstream 200 headers & partial body are flushed) and then stalls
+    app.get('/stalled-after-chunk', (req, res) =>
+      streamBoundedImageDownload(req, res, {
+        url: 'https://example.invalid/stalled-chunk.jpg',
+        fileNamePrefix: 'stalled-chunk',
+        maxBytes: 1024,
+        timeoutMs: 60,
+        fetchImpl: (async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+                // Intentionally stall before closing
+              },
+            }),
+            {
+              status: 200,
+              headers: { 'content-type': 'image/jpeg', 'content-length': '100' },
+            }
+          )) as typeof fetch,
+      })
+    );
+
+    const server = await new Promise<http.Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const addr = server.address() as { port: number };
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      // Verify Case A: sends 504 within bounded time when upstream stalls before sending any image bytes
+      const stalledHeadersRes = await fetch(`${baseUrl}/stalled-after-headers`);
+      assert.equal(stalledHeadersRes.status, 504);
+      const bodyA = (await stalledHeadersRes.json()) as { error?: string };
+      assert.ok(bodyA.error?.includes('timed out'));
+
+      // Verify Case B: terminates incomplete transfer within bounded time after first chunk was flushed
+      const chunkOutcome = await new Promise<{ receivedBytes: number; terminated: boolean }>(
+        (resolve, reject) => {
+          const safetyTimer = setTimeout(
+            () => reject(new Error('Stalled-after-chunk client hung beyond deadline')),
+            1500
+          );
+          let receivedBytes = 0;
+          const req = http.get(`${baseUrl}/stalled-after-chunk`, (res) => {
+            res.on('data', (chunk: Buffer) => {
+              receivedBytes += chunk.length;
+            });
+            res.on('aborted', () => {
+              clearTimeout(safetyTimer);
+              resolve({ receivedBytes, terminated: true });
+            });
+            res.on('error', () => {
+              clearTimeout(safetyTimer);
+              resolve({ receivedBytes, terminated: true });
+            });
+            res.on('close', () => {
+              clearTimeout(safetyTimer);
+              resolve({ receivedBytes, terminated: !res.complete });
+            });
+          });
+          req.on('error', () => {
+            clearTimeout(safetyTimer);
+            resolve({ receivedBytes, terminated: true });
+          });
+        }
+      );
+
+      assert.equal(chunkOutcome.receivedBytes, 4, 'Client should receive initial 4-byte chunk');
+      assert.equal(chunkOutcome.terminated, true, 'Client must observe incomplete transfer termination on timeout');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('REM-02: bounds navigator.serviceWorker.ready wait when worker never activates and succeeds once active', async () => {
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const origNotification = (globalThis as Record<string, unknown>).Notification;
+    const origNavigator = (globalThis as Record<string, unknown>).navigator;
+
+    try {
+      function FakeNotif() {}
+      (FakeNotif.prototype as Record<string, unknown>).showTrigger = null;
+      (FakeNotif as unknown as { permission: NotificationPermission }).permission = 'granted';
+
+      class FakeTimestampTrigger {
+        timestamp: number;
+        constructor(ts: number) {
+          this.timestamp = ts;
+        }
+      }
+
+      (globalThis as Record<string, unknown>).Notification = FakeNotif;
+      (globalThis as Record<string, unknown>).window = {
+        Notification: FakeNotif,
+        TimestampTrigger: FakeTimestampTrigger,
+        setTimeout,
+        clearTimeout,
+      };
+
+      // 1. ready promise never settles -> must time out cleanly with no_service_worker
+      const neverSettlingReady = new Promise<ServiceWorkerRegistration>(() => {});
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          serviceWorker: {
+            ready: neverSettlingReady,
+            getRegistration: async () => undefined,
+          },
+        },
+      });
+
+      const alarmTimedOut = await scheduleFutureDailyAlarms(2, '06:00', 'mr', 40);
+      assert.equal(alarmTimedOut.status, 'no_service_worker');
+      assert.equal(alarmTimedOut.scheduledCount, 0);
+
+      const bgTimedOut = await testBackgroundNotification(5, 'mr', 40);
+      assert.equal(bgTimedOut.ok, false);
+      assert.equal(bgTimedOut.reason, 'no_service_worker');
+
+      // 2. Retry once a service worker becomes active -> both succeed
+      let scheduledCalls = 0;
+      const activeRegistration = {
+        active: {
+          postMessage(_payload: Record<string, unknown>, transfer?: Transferable[]) {
+            scheduledCalls++;
+            const port = transfer?.[0] as MessagePort | undefined;
+            if (port && typeof port.postMessage === 'function') {
+              port.postMessage({ ok: true });
+            }
+          },
+        },
+        async showNotification() {
+          scheduledCalls++;
+        },
+      } as unknown as ServiceWorkerRegistration;
+
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          serviceWorker: {
+            ready: Promise.resolve(activeRegistration),
+            getRegistration: async () => activeRegistration,
+          },
+        },
+      });
+
+      const alarmOk = await scheduleFutureDailyAlarms(2, '06:00', 'mr', 100);
+      assert.equal(alarmOk.status, 'scheduled');
+      assert.equal(alarmOk.scheduledCount, 2);
+
+      const bgOk = await testBackgroundNotification(5, 'mr', 100);
+      assert.equal(bgOk.ok, true);
+      assert.ok(scheduledCalls >= 3);
+    } finally {
+      (globalThis as Record<string, unknown>).window = origWindow;
+      (globalThis as Record<string, unknown>).Notification = origNotification;
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: origNavigator,
+      });
+    }
+  });
 });
+
+describe('Stotra Sangrah (19 Devotional Stotras & Mantras in Seva)', () => {
+  it('includes all 19 Stotras and Mantras with complete matching Devanagari corpus entries', () => {
+    assert.equal(STOTRA_INDEX.length, 19, 'Expected exactly 19 Stotras in STOTRA_INDEX');
+    assert.equal(Object.keys(STOTRA_CORPUS).length, 19, 'Expected 19 Stotra content entries');
+
+    const corruptedLegacyPattern = /[ŵˑʩũȰʼ]/;
+
+    for (const meta of STOTRA_INDEX) {
+      const content = getStotraContent(meta.id);
+      assert.ok(content, `Missing corpus content for ${meta.id}`);
+      assert.ok(content.sections.length > 0, `No sections found for ${meta.id}`);
+
+      const allText = [
+        meta.titleMr,
+        meta.subtitleMr,
+        meta.openingPreview,
+        content.invocation || '',
+        content.introNote || '',
+        content.closing || '',
+        ...content.sections.flatMap((s) => [s.heading || '', ...s.verses]),
+      ].join('\n');
+
+      const devanagariCount = (allText.match(/[\u0900-\u097F]/g) || []).length;
+      assert.ok(
+        devanagariCount >= 200,
+        `Expected rich Unicode Devanagari text (>= 200 chars) for ${meta.id}, got ${devanagariCount}`
+      );
+      assert.ok(
+        !corruptedLegacyPattern.test(allText),
+        `Detected corrupted legacy OCR artifact in ${meta.id}`
+      );
+    }
+  });
+
+  it('matches exact expected verse counts for major scriptures and keeps Marathi & Sanskrit Venkatesh separate', () => {
+    const marathiVenkatesh = STOTRA_INDEX.find((s) => s.id === 'venkatesh-stotra-marathi');
+    const sanskritVenkatesh = STOTRA_INDEX.find((s) => s.id === 'venkatesh-stotram-sanskrit');
+    assert.ok(marathiVenkatesh, 'Marathi Venkatesh Stotra card must exist');
+    assert.ok(sanskritVenkatesh, 'Sanskrit Venkatesh Stotram card must exist');
+    assert.notEqual(marathiVenkatesh.id, sanskritVenkatesh.id);
+    assert.ok(marathiVenkatesh.titleMr.includes('मराठी'));
+    assert.ok(sanskritVenkatesh.titleMr.includes('संस्कृत'));
+
+    assert.equal(
+      getStotraContent('venkatesh-stotra-marathi')?.sections[0].verses.length,
+      108,
+      'Marathi Venkatesh Stotra must have all 108 ovis'
+    );
+    assert.equal(
+      getStotraContent('venkatesh-stotram-sanskrit')?.sections[0].verses.length,
+      16,
+      'Sanskrit Venkatesh Stotram must have all 16 shlokas'
+    );
+    assert.equal(
+      getStotraContent('vishnu-sahasranam-stotra')?.sections[0].verses.length,
+      107,
+      'Vishnu Sahasranam must have all 107 shlokas'
+    );
+    assert.equal(
+      getStotraContent('hanuman-chalisa')?.sections[1].verses.length,
+      40,
+      'Hanuman Chalisa must have all 40 chaupais'
+    );
+    assert.equal(
+      getStotraContent('ram-raksha-stotra')?.sections[2].verses.length,
+      38,
+      'Ram Raksha Stotra must have all 38 shlokas'
+    );
+    assert.equal(
+      getStotraContent('maruti-stotra')?.sections[0].verses.length,
+      17,
+      'Maruti Stotra must have all 17 verses'
+    );
+    assert.equal(
+      getStotraContent('shree-shivastuti')?.sections[0].verses.length,
+      31,
+      'Shree Shivastuti must have all 31 verses'
+    );
+    assert.equal(
+      getStotraContent('shree-devi-sukta')?.sections[0].verses.length,
+      28,
+      'Shree Devi Sukta must have all 28 shlokas'
+    );
+    assert.equal(
+      getStotraContent('shree-sukta-path')?.sections[0].verses.length,
+      16,
+      'Shree Sukta Path must have all 16 richas'
+    );
+    assert.equal(
+      getStotraContent('shiv-raksha-stotra')?.sections[1].verses.length,
+      12,
+      'Shiv Raksha Stotra must have all 12 shlokas'
+    );
+    assert.equal(
+      getStotraContent('siddha-mangal-stotra')?.sections[0].verses.length,
+      9,
+      'Siddha Mangal Stotra must have all 9 verses'
+    );
+    assert.equal(
+      getStotraContent('sankat-nashan-ganesh-stotra')?.sections[0].verses.length,
+      8,
+      'Sankat Nashan Ganesh Stotra must have all 8 shlokas'
+    );
+    assert.equal(
+      getStotraContent('ghorkashtodharan-stotra')?.sections[0].verses.length,
+      5,
+      'Ghorkashtodharan Stotra must have all 5 shlokas'
+    );
+    assert.equal(
+      getStotraContent('swami-samarth-manas-puja')?.sections[0].verses.length,
+      23,
+      'Swami Samarth Manas Puja must have all 23 stanzas'
+    );
+    assert.ok(getStotraContent('kalabhairava-ashtakam'), 'Kalabhairava Ashtakam must exist');
+    assert.ok(getStotraContent('ganpati-atharvashirsha'), 'Ganpati Atharvashirsha must exist');
+    assert.ok(getStotraContent('saraswati-mantra'), 'Saraswati Mantra must exist');
+    assert.ok(getStotraContent('mahalakshmi-mantra'), 'Mahalakshmi Mantra must exist');
+    assert.ok(getStotraContent('swami-samarth-stavan'), 'Swami Samarth Stavan must exist');
+  });
+
+  it('filters Stotras accurately by deity category chips and bilingual search queries', () => {
+    assert.equal(STOTRA_CATEGORIES.length, 6);
+    assert.equal(filterStotras(STOTRA_INDEX, 'all', '').length, 19);
+    assert.equal(filterStotras(STOTRA_INDEX, 'swami_datta', '').length, 4);
+    assert.equal(filterStotras(STOTRA_INDEX, 'hanuman_ram', '').length, 3);
+    assert.equal(filterStotras(STOTRA_INDEX, 'shiv', '').length, 3);
+    assert.equal(filterStotras(STOTRA_INDEX, 'vishnu_venkatesh', '').length, 3);
+    assert.equal(filterStotras(STOTRA_INDEX, 'ganesh_devi', '').length, 6);
+
+    const venkateshResults = filterStotras(STOTRA_INDEX, 'all', 'व्यंकटेश');
+    assert.equal(venkateshResults.length, 2, 'Searching व्यंकटेश should match both Marathi and Sanskrit cards');
+
+    const hanumanEn = filterStotras(STOTRA_INDEX, 'all', 'chalisa');
+    assert.equal(hanumanEn.length, 1);
+    assert.equal(hanumanEn[0].id, 'hanuman-chalisa');
+
+    const manasPuja = filterStotras(STOTRA_INDEX, 'swami_datta', 'मानस');
+    assert.equal(manasPuja.length, 1);
+    assert.equal(manasPuja[0].id, 'swami-samarth-manas-puja');
+
+    assert.equal(filterStotras(STOTRA_INDEX, 'all', 'kalabhairava').length, 1);
+    assert.equal(filterStotras(STOTRA_INDEX, 'all', 'atharvashirsha').length, 1);
+    assert.equal(filterStotras(STOTRA_INDEX, 'all', 'saraswati').length, 1);
+    assert.ok(
+      filterStotras(STOTRA_INDEX, 'all', 'mahalakshmi').some((s) => s.id === 'mahalakshmi-mantra'),
+      'Searching mahalakshmi must include mahalakshmi-mantra'
+    );
+    assert.equal(filterStotras(STOTRA_INDEX, 'all', 'stavan').length, 1);
+  });
+
+  it('persists and guards Stotra reader font size and theme preferences safely when storage fails', () => {
+    const mem = new Map<string, string>();
+    const workingStore = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+
+    assert.deepEqual(loadStotraReaderPrefs(workingStore), DEFAULT_STOTRA_READER_PREFS);
+    assert.equal(
+      saveStotraReaderPrefs({ fontSize: 'xl', theme: 'night' }, workingStore),
+      true
+    );
+    assert.deepEqual(loadStotraReaderPrefs(workingStore), { fontSize: 'xl', theme: 'night' });
+
+    const throwingStore = {
+      getItem() {
+        throw new Error('SecurityError');
+      },
+      setItem() {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    assert.deepEqual(loadStotraReaderPrefs(throwingStore), DEFAULT_STOTRA_READER_PREFS);
+    assert.equal(saveStotraReaderPrefs({ fontSize: 'lg', theme: 'light' }, throwingStore), false);
+    assert.ok(TRANSLATIONS.mr.stotraSangrahTab.length > 0);
+    assert.ok(TRANSLATIONS.en.stotraSangrahTab.length > 0);
+  });
+});
+
+// ============================================================================
+// 13. SHREE DATTA JAYANTI SAPTAH 2026 SCHEDULE, CALENDAR HIGHLIGHTS & POSTER
+// ============================================================================
+describe('Shree Datta Jayanti Saptah 2026 (Dec 16–24, 2026)', () => {
+  it('defines all 9 poster dates (Dec 16–24, 2026) with accurate Jaysingpur Darbar details and poster asset', () => {
+    assert.equal(DATTA_JAYANTI_2026_DAYS.length, 9);
+    const expectedDates = [
+      '2026-12-16',
+      '2026-12-17',
+      '2026-12-18',
+      '2026-12-19',
+      '2026-12-20',
+      '2026-12-21',
+      '2026-12-22',
+      '2026-12-23',
+      '2026-12-24',
+    ];
+    assert.deepEqual(
+      DATTA_JAYANTI_2026_DAYS.map((d) => d.date),
+      expectedDates
+    );
+
+    for (const dateStr of expectedDates) {
+      assert.equal(isDattaJayanti2026Date(dateStr), true, `${dateStr} must be marked as Datta Jayanti Saptah`);
+      const entry = getDattaJayantiScheduleByDate(dateStr);
+      assert.ok(entry, `Schedule entry missing for ${dateStr}`);
+      assert.ok(entry.ritualsMr.length > 0, `Marathi rituals missing for ${dateStr}`);
+      assert.ok(entry.ritualsEn.length > 0, `English rituals missing for ${dateStr}`);
+    }
+
+    assert.equal(isDattaJayanti2026Date('2026-12-15'), false);
+    assert.equal(isDattaJayanti2026Date('2026-12-25'), false);
+    assert.equal(isDattaJayanti2026Date('2027-12-23'), false);
+
+    assert.ok(DATTA_JAYANTI_2026_INFO.dailyYagTimeMr.includes('९'));
+    assert.ok(DATTA_JAYANTI_2026_INFO.venueMr.includes('जयसिंगपूर'));
+    assert.ok(DATTA_JAYANTI_2026_INFO.contactEn.includes('99604'));
+
+    const posterDiskPath = path.join(
+      process.cwd(),
+      'public',
+      DATTA_JAYANTI_2026_INFO.posterImageUrl.replace(/^\//, '')
+    );
+    assert.equal(
+      fs.existsSync(posterDiskPath),
+      true,
+      `Poster asset must exist on disk at ${posterDiskPath}`
+    );
+  });
+
+  it('highlights Dec 16–24 on December 2026 calendar, preserves Dec 20 Ekadashi/Gita Jayanti, and isolates non-2026 years', () => {
+    const dec2026 = getMultiYearMonthDays(2026, 12);
+    const byDate = new Map(dec2026.map((d) => [d.date, d]));
+
+    for (let dayNum = 16; dayNum <= 24; dayNum++) {
+      const dateStr = `2026-12-${String(dayNum).padStart(2, '0')}`;
+      const day = byDate.get(dateStr);
+      assert.ok(day, `Missing ${dateStr} in Dec 2026`);
+      assert.equal(day.isDattaJayantiSaptah, true, `${dateStr} must have isDattaJayantiSaptah=true`);
+      assert.equal(day.isSwamiSpecial, true, `${dateStr} must have isSwamiSpecial=true`);
+    }
+
+    assert.notEqual(byDate.get('2026-12-15')?.isDattaJayantiSaptah, true);
+    assert.notEqual(byDate.get('2026-12-25')?.isDattaJayantiSaptah, true);
+
+    assert.ok(
+      byDate.get('2026-12-16')!.festivals.some((f) => f.title.includes('मंडल मांडणी')),
+      'Dec 16 must include ग्रामदेवता सन्मान, मंडल मांडणी'
+    );
+    assert.ok(
+      byDate.get('2026-12-17')!.festivals.some((f) => f.title.includes('गुरुचरित्र वाचन प्रारंभ')),
+      'Dec 17 must include श्री गुरुचरित्र वाचन प्रारंभ'
+    );
+    assert.ok(
+      byDate.get('2026-12-18')!.festivals.some((f) => f.title.includes('गणेश याग')),
+      'Dec 18 must include गणेश याग / मनोबोध याग'
+    );
+    assert.ok(
+      byDate.get('2026-12-19')!.festivals.some((f) => f.title.includes('स्वामी याग')),
+      'Dec 19 must include स्वामी याग'
+    );
+
+    const dec20 = byDate.get('2026-12-20')!;
+    assert.equal(dec20.isEkadashi, true, 'Dec 20 must keep isEkadashi=true');
+    assert.ok(
+      dec20.festivals.some((f) => f.id === 'gita-jayanti'),
+      'Dec 20 must preserve Gita Jayanti / Mokshada Ekadashi'
+    );
+    assert.ok(
+      dec20.festivals.some((f) => f.title.includes('गीताई याग')),
+      'Dec 20 must also include गीताई याग'
+    );
+
+    assert.ok(
+      byDate.get('2026-12-21')!.festivals.some((f) => f.title.includes('चंडी याग')),
+      'Dec 21 must include चंडी याग'
+    );
+    assert.ok(
+      byDate.get('2026-12-22')!.festivals.some((f) => f.title.includes('रुद्र याग')),
+      'Dec 22 must include रुद्र याग / मल्हारी याग'
+    );
+
+    const dec23 = byDate.get('2026-12-23')!;
+    const dec23Datta = dec23.festivals.find((f) => f.id === 'datta-jayanti-26');
+    assert.ok(dec23Datta, 'Dec 23 must preserve datta-jayanti-26 festival entry');
+    assert.ok(dec23Datta.description.includes('१२:३९'), 'Dec 23 must include दुपारी १२:३९ वा. जन्मोत्सव');
+    assert.ok(dec23Datta.description.includes('बलि पूर्णाहुती'), 'Dec 23 must include बलि पूर्णाहुती');
+
+    assert.ok(
+      byDate.get('2026-12-24')!.festivals.some((f) => f.title.includes('सत्यदत्त पूजन')),
+      'Dec 24 must include श्री सत्यदत्त पूजन, देवता विसर्जन — सप्ताह सांगता'
+    );
+
+    const dec2027 = getMultiYearMonthDays(2027, 12);
+    assert.equal(
+      dec2027.some((d) => d.isDattaJayantiSaptah),
+      false,
+      'December 2027 must not inherit 2026 Datta Jayanti Saptah flags'
+    );
+
+    const swamiYagHits = searchYear('स्वामी याग', 2026);
+    assert.ok(swamiYagHits.some((d) => d.date === '2026-12-19'), 'Search for स्वामी याग must match Dec 19, 2026');
+    const chandiYagHits = searchYear('चंडी याग', 2026);
+    assert.ok(chandiYagHits.some((d) => d.date === '2026-12-21'), 'Search for चंडी याग must match Dec 21, 2026');
+  });
+
+  it('SSR-renders CalendarView (Dec 2026), DayDetailsModal (Dec 23), FestivalsView (2026), and DattaJayantiPosterModal in MR and EN', () => {
+    const noop = () => {};
+    const dec23 = getDayByDate('2026-12-23');
+    assert.ok(dec23, '2026-12-23 day data must exist');
+
+    const renderLang = (lang: 'mr' | 'en', element: React.ReactElement): string => {
+      const origWindow = (globalThis as Record<string, unknown>).window;
+      const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+      const storage = createMemoryStorage();
+      storage.setItem('swami_app_lang', lang);
+      (globalThis as Record<string, unknown>).localStorage = storage;
+      (globalThis as Record<string, unknown>).window = { localStorage: storage };
+      try {
+        return renderToStaticMarkup(React.createElement(LanguageProvider, null, element));
+      } finally {
+        (globalThis as Record<string, unknown>).window = origWindow;
+        (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      }
+    };
+
+    for (const lang of ['mr', 'en'] as const) {
+      const calHtml = renderLang(
+        lang,
+        React.createElement(CalendarView, {
+          currentYear: 2026,
+          currentMonth: 12,
+          onChangeYear: noop,
+          onChangeMonth: noop,
+          onSelectDay: noop,
+          selectedDateStr: '2026-12-23',
+        })
+      );
+      assert.ok(
+        calHtml.includes(lang === 'mr' ? 'श्रीदत्त जयंती' : 'Datta Jayanti'),
+        `CalendarView Dec 2026 (${lang}) must show Datta Jayanti Saptah highlights and legend`
+      );
+      assert.ok(
+        calHtml.includes(lang === 'mr' ? 'दत्त सप्ताह' : 'Datta Saptah'),
+        `CalendarView Dec 2026 (${lang}) must render Datta Saptah badges`
+      );
+
+      const modalHtml = renderLang(
+        lang,
+        React.createElement(DayDetailsModal, { day: dec23, onClose: noop })
+      );
+      assert.ok(
+        modalHtml.includes(lang === 'mr' ? '१२:३९' : '12:39'),
+        `DayDetailsModal Dec 23 (${lang}) must display Janmotsav timing`
+      );
+      assert.ok(
+        modalHtml.includes(lang === 'mr' ? 'बलि पूर्णाहुती' : 'Bali Purnahuti'),
+        `DayDetailsModal Dec 23 (${lang}) must display Bali Purnahuti ritual`
+      );
+      assert.ok(
+        modalHtml.includes(DATTA_JAYANTI_2026_INFO.posterImageUrl),
+        `DayDetailsModal Dec 23 (${lang}) must include visible poster preview button`
+      );
+
+      const dec20 = getDayByDate('2026-12-20')!;
+      const modalDec20Html = renderLang(
+        lang,
+        React.createElement(DayDetailsModal, { day: dec20, onClose: noop })
+      );
+      assert.ok(
+        modalDec20Html.includes(lang === 'mr' ? 'गीताई याग' : 'Geetai Yag'),
+        `DayDetailsModal Dec 20 (${lang}) must lead with Geetai Yag`
+      );
+      assert.ok(
+        modalDec20Html.includes(lang === 'mr' ? 'मोक्षदा एकादशी' : 'Mokshada Ekadashi'),
+        `DayDetailsModal Dec 20 (${lang}) must preserve Mokshada Ekadashi / Gita Jayanti`
+      );
+
+      const festHtml = renderLang(
+        lang,
+        React.createElement(FestivalsView, {
+          currentYear: 2026,
+          onChangeYear: noop,
+          onSelectDay: noop,
+        })
+      );
+      assert.ok(
+        festHtml.includes(lang === 'mr' ? 'अखंड नाम, जप, यज्ञ सप्ताह' : 'Akhand Naam'),
+        `FestivalsView 2026 (${lang}) must render featured Datta Jayanti Saptah timetable`
+      );
+      assert.ok(
+        festHtml.includes(lang === 'mr' ? 'स्वामी याग' : 'Swami Yag'),
+        `FestivalsView 2026 (${lang}) must list per-day Yag schedule`
+      );
+
+      const posterHtml = renderLang(
+        lang,
+        React.createElement(DattaJayantiPosterModal, { isOpen: true, onClose: noop })
+      );
+      assert.ok(
+        posterHtml.includes(DATTA_JAYANTI_2026_INFO.posterImageUrl),
+        `DattaJayantiPosterModal (${lang}) must reference the official poster image`
+      );
+      assert.ok(
+        modalHtml.includes(lang === 'mr' ? 'विधी:' : 'Ritual:'),
+        `DayDetailsModal Dec 23 (${lang}) must show concise Ritual label`
+      );
+      assert.ok(
+        modalHtml.includes(lang === 'mr' ? 'वेळ:' : 'Time:'),
+        `DayDetailsModal Dec 23 (${lang}) must show concise Time label`
+      );
+      assert.ok(
+        posterHtml.includes('role="dialog"'),
+        `DattaJayantiPosterModal (${lang}) must include accessible dialog role`
+      );
+
+      const darbarHtml = renderLang(lang, React.createElement(MuhuratAndSevaMargView));
+      assert.ok(
+        darbarHtml.includes(lang === 'mr' ? 'LP हायस्कूल शेजारी' : 'Near LP High School'),
+        `MuhuratAndSevaMargView (${lang}) must display updated LP High School address`
+      );
+      assert.ok(
+        darbarHtml.includes(lang === 'mr' ? 'गोवर्धन दबडे (Anna)' : 'Govardhan Dabade (Anna)'),
+        `MuhuratAndSevaMargView (${lang}) must display Govardhan Dabade (Anna) contact`
+      );
+      assert.ok(
+        darbarHtml.includes(GURUPITH_INFO.instagramUrl),
+        `MuhuratAndSevaMargView (${lang}) must include Instagram link`
+      );
+      assert.ok(
+        darbarHtml.includes(lang === 'mr' ? 'दुर्गा सप्तशती पाठ' : 'Durga Saptashati Path'),
+        `MuhuratAndSevaMargView (${lang}) must display updated Aarti schedule`
+      );
+      assert.ok(
+        darbarHtml.includes(lang === 'mr' ? 'चरण सेवा' : 'Charan Seva'),
+        `MuhuratAndSevaMargView (${lang}) must display 8:15 PM Charan Seva`
+      );
+    }
+
+    assert.equal(GURUPITH_INFO.aartiTimings.length, 6, 'Expected 6 updated daily Aarti & Seva timings');
+    assert.equal(GURUPITH_INFO.aartiTimings[0].timeEn, '5:30 AM');
+    assert.equal(GURUPITH_INFO.aartiTimings[1].timeEn, '8:00 AM');
+    assert.equal(GURUPITH_INFO.aartiTimings[2].timeEn, '10:30 AM');
+    assert.equal(GURUPITH_INFO.aartiTimings[3].timeEn, '5:00 PM');
+    assert.equal(GURUPITH_INFO.aartiTimings[4].timeEn, '6:30 PM');
+    assert.equal(GURUPITH_INFO.aartiTimings[5].timeEn, '8:15 PM');
+
+    // Verify fallback poster copy also exists on disk
+    const fallbackPosterPath = path.join(process.cwd(), 'public', 'datta-jayanti-poster-2026.jpg');
+    assert.equal(fs.existsSync(fallbackPosterPath), true, 'Fallback Datta Jayanti poster must exist in public/');
+
+    // Verify SplashScreen duration is <= 600ms
+    const splashSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SplashScreen.tsx'), 'utf8');
+    const splashMatch = splashSrc.match(/autoHideDuration\s*=\s*(\d+)/);
+    assert.ok(splashMatch && Number(splashMatch[1]) <= 600, 'SplashScreen autoHideDuration must be <= 600ms');
+
+    // Verify OfflineIndicator stays hidden when online (even on slow 2G/3G networks)
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        onLine: true,
+        connection: { effectiveType: '2g', saveData: true, downlink: 0.4 },
+      },
+    });
+    try {
+      const onlineIndicatorHtml = renderLang('en', React.createElement(OfflineIndicator, { onOpenOfflineVault: noop }));
+      assert.equal(onlineIndicatorHtml, '', 'OfflineIndicator must not render 2G/3G Data-Saver toast while online');
+    } finally {
+      if (origNav) {
+        Object.defineProperty(globalThis, 'navigator', origNav);
+      }
+    }
+
+    // Verify StotraSangrahView renders structured featured & categorized cards for all 5 new Stotras/Mantras
+    const stotraHtmlEn = renderLang('en', React.createElement(StotraSangrahView));
+    for (const expected of [
+      'Kalabhairava Ashtakam Stotra',
+      'Shree Ganapati Atharvashirsha',
+      'Shree Saraswati Mantra',
+      'Shree Mahalakshmi Mantra',
+      'Shree Swami Samarth Stavan',
+      'Shiv &amp; Bhairav',
+    ]) {
+      assert.ok(
+        stotraHtmlEn.includes(expected),
+        `StotraSangrahView (en) must render "${expected}"`
+      );
+    }
+  });
+});
+
+// ============================================================================
+// 13. FAST LOW-NETWORK LOADING & SMOOTH GPU NAVIGATION TRANSITIONS
+// ============================================================================
+describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
+  const rootDir = process.cwd();
+  const readProjectFile = (relPath: string) => fs.readFileSync(path.resolve(rootDir, relPath), 'utf8');
+
+  it('uses responsive WebP <picture> sources with media queries for SplashScreen and index.html preloads (<= 450ms)', () => {
+    const mobileWebpPath = path.resolve(rootDir, 'public/splash-murti-mobile.webp');
+    const desktopWebpPath = path.resolve(rootDir, 'public/splash-murti-opt.webp');
+    const optSplashPath = path.resolve(rootDir, 'public/splash-murti-opt.jpg');
+
+    assert.equal(fs.existsSync(mobileWebpPath), true, 'public/splash-murti-mobile.webp must exist');
+    assert.equal(fs.existsSync(desktopWebpPath), true, 'public/splash-murti-opt.webp must exist');
+    assert.equal(fs.existsSync(optSplashPath), true, 'public/splash-murti-opt.jpg fallback must exist');
+
+    const mobileStat = fs.statSync(mobileWebpPath);
+    const desktopStat = fs.statSync(desktopWebpPath);
+    const jpgStat = fs.statSync(optSplashPath);
+    assert.ok(mobileStat.size > 2_000 && mobileStat.size < 25_000, `Mobile WebP splash should be <25KB, got ${mobileStat.size} bytes`);
+    assert.ok(desktopStat.size > 5_000 && desktopStat.size < 50_000, `Desktop WebP splash should be <50KB, got ${desktopStat.size} bytes`);
+    assert.ok(jpgStat.size > 2_000 && jpgStat.size < 60_000, `Fallback JPEG splash should be <60KB, got ${jpgStat.size} bytes`);
+
+    const html = readProjectFile('index.html');
+    assert.ok(html.includes('href="/splash-murti-mobile.webp"'), 'index.html must preload /splash-murti-mobile.webp');
+    assert.ok(html.includes('href="/splash-murti-opt.webp"'), 'index.html must preload /splash-murti-opt.webp');
+    assert.ok(html.includes('type="image/webp"'), 'index.html must specify type="image/webp"');
+    assert.ok(html.includes('media="(max-width: 639px)"'), 'index.html must use mobile media query');
+    assert.ok(html.includes('media="(min-width: 640px)"'), 'index.html must use desktop/tablet media query');
+    assert.ok(html.includes('fetchpriority="high"'), 'index.html must mark splash image high priority');
+    assert.ok(html.includes('<picture') && html.includes('<source'), 'index.html pre-React splash must use <picture> and <source>');
+
+    const splashSrc = readProjectFile('src/components/SplashScreen.tsx');
+    const match = splashSrc.match(/autoHideDuration\s*=\s*(\d+)/);
+    assert.ok(match && Number(match[1]) <= 450, `SplashScreen default duration should be <= 450ms, got ${match?.[1]}`);
+
+    const splashHtml = renderToStaticMarkup(React.createElement(SplashScreen, { onFinish: () => {} }));
+    assert.ok(splashHtml.includes('<picture'), 'SplashScreen must render <picture> tag');
+    assert.ok(splashHtml.includes('<source'), 'SplashScreen must render <source> tags');
+    assert.ok(splashHtml.includes('media="(max-width: 639px)"'), 'SplashScreen must include mobile <source> media query');
+    assert.ok(splashHtml.includes('srcSet="/splash-murti-mobile.webp"') || splashHtml.includes('srcset="/splash-murti-mobile.webp"'), 'SplashScreen must prioritize /splash-murti-mobile.webp on mobile');
+    assert.ok(splashHtml.includes('media="(min-width: 640px)"'), 'SplashScreen must include wider viewport <source> media query');
+    assert.ok(splashHtml.includes('srcSet="/splash-murti-opt.webp"') || splashHtml.includes('srcset="/splash-murti-opt.webp"'), 'SplashScreen must prioritize /splash-murti-opt.webp on tablet/desktop');
+    assert.ok(splashHtml.includes('type="image/webp"'), 'SplashScreen <source> must declare type="image/webp"');
+    assert.ok(splashHtml.includes('src="/splash-murti-opt.jpg"'), 'SplashScreen must include JPEG fallback <img>');
+  });
+
+  it('renders Pre-cache Core Calendar button in OfflineVaultModal and refreshes core calendar snapshot + assets via Cache Storage & SW', async () => {
+    const renderModal = (lang: 'mr' | 'en') => {
+      const origWindow = (globalThis as Record<string, unknown>).window;
+      const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+      const storage = createMemoryStorage();
+      storage.setItem('swami_app_lang', lang);
+      (globalThis as Record<string, unknown>).localStorage = storage;
+      (globalThis as Record<string, unknown>).window = { localStorage: storage };
+      try {
+        return renderToStaticMarkup(
+          React.createElement(
+            LanguageProvider,
+            null,
+            React.createElement(OfflineVaultModal, { isOpen: true, onClose: () => {} })
+          )
+        );
+      } finally {
+        (globalThis as Record<string, unknown>).window = origWindow;
+        (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      }
+    };
+
+    const mrHtml = renderModal('mr');
+    const enHtml = renderModal('en');
+    assert.ok(mrHtml.includes('कॅलेंडर प्री-कॅश करा (Pre-cache)'), 'OfflineVaultModal (mr) must render Pre-cache button');
+    assert.ok(enHtml.includes('Pre-cache Core Calendar Data'), 'OfflineVaultModal (en) must render Pre-cache button');
+
+    // Mock Cache Storage & fetch to test precacheCoreCalendarData() end-to-end
+    const store = new Map<string, Response>();
+    const fakeCache = {
+      async put(req: string, res: Response) {
+        store.set(req, res);
+      },
+      async match(req: string) {
+        return store.get(req);
+      },
+    };
+    const origCaches = (globalThis as Record<string, unknown>).caches;
+    const origFetch = globalThis.fetch;
+
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      value: {
+        async open(name: string) {
+          assert.equal(name, CALENDAR_PRECACHE_CACHE_NAME);
+          return fakeCache;
+        },
+        async match(req: string) {
+          return store.get(req);
+        },
+      },
+    });
+    globalThis.fetch = (async () => new Response('ok', { status: 200 })) as typeof fetch;
+
+    try {
+      const progressSteps: Array<{ pct: number; step: string }> = [];
+      const report = await precacheCoreCalendarData((pct, step) => {
+        progressSteps.push({ pct, step });
+      });
+
+      assert.equal(report.status, 'ready', 'precacheCoreCalendarData should report ready when snapshot and all assets refresh');
+      assert.equal(report.cacheStorageAvailable, true);
+      assert.equal(report.calendarDaysCached, 365, 'Must cache all 365 days of 2026');
+      assert.equal(report.dattaSaptahDaysCached, 9, 'Must cache all 9 Datta Jayanti Saptah days');
+      assert.equal(report.refreshedAssetsCount, CORE_CALENDAR_PRECACHE_URLS.length);
+      assert.equal(report.missingUrls.length, 0);
+      assert.ok(report.precachedAt, 'precachedAt timestamp must be recorded');
+      assert.ok(progressSteps.some(s => s.step === 'done' && s.pct === 100));
+
+      const snapshotRes = await fakeCache.match(CALENDAR_PRECACHE_SNAPSHOT_URL);
+      assert.ok(snapshotRes, 'Core calendar JSON snapshot must exist in Cache Storage');
+      const snapshotJson = JSON.parse(await snapshotRes.text());
+      assert.equal(snapshotJson.year, 2026);
+      assert.equal(snapshotJson.totalDays, 365);
+      assert.equal(snapshotJson.months.length, 12);
+      assert.equal(snapshotJson.dattaJayantiSaptah.length, 9);
+      assert.equal(snapshotJson.aartiTimings.length, 6);
+    } finally {
+      if (origCaches === undefined) {
+        delete (globalThis as Record<string, unknown>).caches;
+      } else {
+        Object.defineProperty(globalThis, 'caches', { configurable: true, value: origCaches });
+      }
+      globalThis.fetch = origFetch;
+    }
+
+    // Verify public/sw-custom.js handles PRECACHE_CORE_CALENDAR cleanly
+    const swCode = readProjectFile('public/sw-custom.js');
+    const listeners: Record<string, (ev: unknown) => void> = {};
+    const swStore = new Map<string, Response>();
+    const swCache = {
+      async put(u: string, r: Response) {
+        swStore.set(u, r);
+      },
+      async match(u: string) {
+        return swStore.get(u);
+      },
+    };
+    const sandbox = {
+      self: {
+        addEventListener(type: string, fn: (ev: unknown) => void) {
+          listeners[type] = fn;
+        },
+        registration: {},
+        clients: { matchAll: async () => [] },
+      },
+      caches: {
+        async open() {
+          return swCache;
+        },
+        async match(u: string) {
+          return swStore.get(u);
+        },
+      },
+      fetch: async () => new Response('cached-ok', { status: 200 }),
+      console,
+      setTimeout,
+      clearTimeout,
+    };
+    vm.runInNewContext(swCode, sandbox);
+    assert.equal(typeof listeners.message, 'function');
+
+    let swReply: Record<string, unknown> | null = null;
+    let waitPromise: Promise<unknown> | null = null;
+    listeners.message({
+      data: {
+        type: 'PRECACHE_CORE_CALENDAR',
+        cacheName: CALENDAR_PRECACHE_CACHE_NAME,
+        urls: ['/', '/splash-murti-mobile.webp', 'https://evil.example/ignore'],
+      },
+      ports: [
+        {
+          postMessage(msg: Record<string, unknown>) {
+            swReply = msg;
+          },
+        },
+      ],
+      waitUntil(p: Promise<unknown>) {
+        waitPromise = p;
+      },
+    });
+    assert.ok(waitPromise, 'SW must bind PRECACHE_CORE_CALENDAR to event.waitUntil');
+    await waitPromise;
+    assert.ok(swReply, 'SW must reply on MessagePort');
+    assert.equal((swReply as Record<string, unknown>).ok, true);
+    assert.equal((swReply as Record<string, unknown>).refreshedCount, 2, 'SW should only cache safe same-origin URLs');
+    assert.equal((swReply as Record<string, unknown>).totalCount, 2);
+  });
+
+  it('wires directional GPU-composited tab transitions, sliding BottomNav indicator, intent prefetching, and reduced-motion support', () => {
+    const css = readProjectFile('src/index.css');
+    assert.ok(css.includes('.nav-transition-forward'), 'index.css must define forward tab transition');
+    assert.ok(css.includes('.nav-transition-backward'), 'index.css must define backward tab transition');
+    assert.ok(css.includes('.month-slide-next') && css.includes('.month-slide-prev'), 'index.css must define directional month transitions');
+    assert.ok(css.includes('prefers-reduced-motion: reduce'), 'index.css must honor prefers-reduced-motion');
+
+    const bottomNavSrc = readProjectFile('src/components/BottomNav.tsx');
+    assert.ok(bottomNavSrc.includes('translate3d('), 'BottomNav must use GPU-accelerated translate3d sliding indicator');
+    assert.ok(bottomNavSrc.includes('onPrefetchTab'), 'BottomNav must support intent-based tab prefetching');
+
+    const appSrc = readProjectFile('src/App.tsx');
+    assert.ok(appSrc.includes('prefetchTabChunk'), 'App.tsx must prefetch lazy tabs on intent/idle');
+    assert.ok(appSrc.includes('startTransition'), 'App.tsx must wrap tab switches in React startTransition');
+    assert.ok(appSrc.includes('nav-transition-forward') && appSrc.includes('nav-transition-backward'), 'App.tsx must apply directional tab transitions');
+  });
+});
+
+
+
+
+
 
 

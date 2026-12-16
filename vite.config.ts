@@ -15,13 +15,21 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
+        includeAssets: [
+          'favicon.ico',
+          'apple-touch-icon.png',
+          'icon.svg',
+          'splash-murti-mobile.webp',
+          'splash-murti-opt.webp',
+          'splash-murti-opt.jpg',
+          'datta-jayanti-poster-2026.jpg',
+        ],
         manifest: {
           id: '/',
           name: 'श्री स्वामी समर्थ सेवा केंद्र, जयसिंगपूर',
           short_name: 'स्वामी समर्थ',
           description: 'श्री स्वामी समर्थ सेवा केंद्र, जयसिंगपूर (जि. कोल्हापूर) • दिनदर्शिका, पंचांग, नित्यसेवा व सण उत्सव.',
-          theme_color: '#ea580c',
+          theme_color: '#7c2d12',
           background_color: '#fff7ed',
           display: 'standalone',
           orientation: 'any',
@@ -57,7 +65,7 @@ export default defineConfig(({ mode }) => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//, /\.(?:png|jpe?g|webp|svg|ico|pdf)$/i],
           ignoreURLParametersMatching: [/^v$/],
           importScripts: ['/sw-custom.js'],
           runtimeCaching: [
@@ -155,9 +163,25 @@ export default defineConfig(({ mode }) => {
         },
       }),
     ],
+    build: {
+      cssCodeSplit: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/') || id.includes('node_modules/scheduler/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('node_modules/lucide-react/')) {
+              return 'icons-vendor';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

@@ -6,7 +6,14 @@ import {
   Sparkles,
   ChevronRight,
   Info,
+  Flame,
+  Clock,
 } from 'lucide-react';
+import {
+  DATTA_JAYANTI_2026_DAYS,
+  DATTA_JAYANTI_2026_INFO,
+} from '../data/dattaJayanti2026';
+import { DattaJayantiPosterModal } from './DattaJayantiPosterModal';
 
 interface FestivalsViewProps {
   currentYear?: number;
@@ -24,12 +31,20 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
   const { language, t, getDayName, getMonthName } = useLanguage();
   const [activeFilter, setActiveFilter] = useState<FilterKey>('all');
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+  const [showDattaPoster, setShowDattaPoster] = useState(false);
 
   const activeYear = onChangeYear ? currentYear : selectedYear;
   const handleSetYear = (y: number) => {
     setSelectedYear(y);
     if (onChangeYear) onChangeYear(y);
   };
+
+  const dec2026ByDay = new Map<number, DayData>();
+  if (activeYear === 2026) {
+    for (const d of getMonthDays(12, 2026)) {
+      dec2026ByDay.set(d.dayOfMonth, d);
+    }
+  }
 
   const allDaysWithEvents: DayData[] = [];
   for (let m = 1; m <= 12; m++) {
@@ -150,6 +165,103 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
         </div>
       </div>
 
+      {/* Featured 9-Day Shree Datta Jayanti Saptah 2026 Timetable Card */}
+      {activeYear === 2026 && (activeFilter === 'all' || activeFilter === 'swami') && (
+        <div className="rounded-2xl sm:rounded-3xl bg-gradient-to-br from-rose-50 via-white to-amber-50/70 p-3.5 sm:p-4 shadow-xs border border-rose-300 space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-rose-200/80">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm sm:text-base font-black text-rose-950 flex items-center gap-1.5 leading-snug">
+                <Flame className="w-4 h-4 text-rose-700 shrink-0" />
+                <span className="truncate">
+                  {language === 'mr'
+                    ? DATTA_JAYANTI_2026_INFO.utsavTitleMr
+                    : DATTA_JAYANTI_2026_INFO.utsavTitleEn}
+                </span>
+              </h3>
+              <p className="text-xs font-semibold text-rose-800 mt-0.5 tabular-nums">
+                {language === 'mr' ? '१६ ते २४ डिसेंबर २०२६ · जयसिंगपूर दरबार' : '16 – 24 Dec 2026 · Jaysingpur Darbar'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowDattaPoster(true)}
+              className="min-h-[42px] pl-1.5 pr-3 py-1 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 shadow-2xs transition active:scale-95"
+            >
+              <img
+                src={DATTA_JAYANTI_2026_INFO.posterImageUrl}
+                alt=""
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.dataset.fallbackTried) {
+                    img.dataset.fallbackTried = '1';
+                    img.src = '/datta-jayanti-poster-2026.jpg';
+                  }
+                }}
+                className="w-6 h-7 rounded-md object-cover border border-white/40 shrink-0 bg-white"
+              />
+              <span>{language === 'mr' ? 'पत्रक पहा' : 'Poster'}</span>
+            </button>
+          </div>
+
+          {/* Crisp Interactive 9-Day Schedule Rows */}
+          <div className="divide-y divide-rose-100 rounded-2xl bg-white border border-rose-200/80 overflow-hidden">
+            {DATTA_JAYANTI_2026_DAYS.map((entry) => {
+              const targetDay = dec2026ByDay.get(entry.dayOfMonth);
+              return (
+                <button
+                  key={entry.date}
+                  type="button"
+                  onClick={() => targetDay && onSelectDay(targetDay)}
+                  className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors hover:bg-rose-50/60 active:bg-rose-100/50 ${
+                    entry.isMainJayanti ? 'bg-amber-50/80' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div
+                      className={`w-11 h-10 rounded-xl flex flex-col items-center justify-center shrink-0 border ${
+                        entry.isMainJayanti
+                          ? 'bg-rose-700 text-white border-rose-800'
+                          : 'bg-rose-50 text-rose-950 border-rose-200'
+                      }`}
+                    >
+                      <span className="text-sm font-black leading-none tabular-nums">
+                        {entry.dayOfMonth}
+                      </span>
+                      <span
+                        className={`text-[9px] font-bold leading-none mt-0.5 whitespace-nowrap ${
+                          entry.isMainJayanti ? 'text-amber-100' : 'text-rose-700'
+                        }`}
+                      >
+                        {language === 'mr' ? entry.dayNameMr.slice(0, 3) : entry.dayNameEn.slice(0, 3)}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs sm:text-sm font-black text-slate-950 leading-snug">
+                        {language === 'mr' ? entry.mainRitualMr : entry.mainRitualEn}
+                      </p>
+                      <p className="text-[11px] font-semibold text-rose-800 flex items-center gap-1 mt-0.5">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>{language === 'mr' ? entry.timingMr : entry.timingEn}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <ChevronRight className="w-4 h-4 text-rose-400 shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="text-[11px] font-medium text-slate-600 leading-snug">
+            {language === 'mr'
+              ? `${DATTA_JAYANTI_2026_INFO.prahareCompactMr} · ${DATTA_JAYANTI_2026_INFO.venueShortMr}`
+              : `${DATTA_JAYANTI_2026_INFO.prahareCompactEn} · ${DATTA_JAYANTI_2026_INFO.venueShortEn}`}
+          </p>
+        </div>
+      )}
+
       {/* Events List */}
       <div className="space-y-2">
         {filteredDays.length === 0 ? (
@@ -207,22 +319,19 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
                   {day.festivals.length > 0 ? (
                     <div className="mt-1 space-y-0.5">
                       {day.festivals.map(f => (
-                        <div key={f.id}>
-                          <h3 className="text-xs sm:text-sm font-black text-slate-900 leading-snug">
-                            {language === 'en' ? f.titleEn : f.title}
-                          </h3>
-                          {f.description && (
-                            <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
-                              {f.description}
-                            </p>
-                          )}
-                        </div>
+                        <h3 key={f.id} className="text-xs sm:text-sm font-black text-slate-900 leading-snug">
+                          {language === 'en' ? f.titleEn : f.title}
+                        </h3>
                       ))}
                     </div>
                   ) : (
                     <div className="mt-1">
                       <p className="text-xs font-semibold text-slate-700 leading-snug">
-                        {day.swamiGuidance || (language === 'mr' ? 'नित्य स्वामी सेवा व नामजप' : 'Daily Swami Seva & Chanting')}
+                        {day.isPournima
+                          ? language === 'mr' ? 'पौर्णिमा' : 'Pournima'
+                          : day.isAmavasya
+                          ? language === 'mr' ? 'अमावास्या' : 'Amavasya'
+                          : language === 'mr' ? 'नित्य स्वामी सेवा' : 'Daily Swami Seva'}
                       </p>
                     </div>
                   )}
@@ -237,6 +346,11 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
           ))
         )}
       </div>
+
+      <DattaJayantiPosterModal
+        isOpen={showDattaPoster}
+        onClose={() => setShowDattaPoster(false)}
+      />
     </div>
   );
 };

@@ -22,7 +22,12 @@ export function useDialogA11y(
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
+    const scrollContainer = document.getElementById('app-scroll-container');
+    const prevContainerOverflowY = scrollContainer ? scrollContainer.style.overflowY : '';
     document.body.style.overflow = 'hidden';
+    if (scrollContainer) {
+      scrollContainer.style.overflowY = 'hidden';
+    }
 
     const focusTimer = window.setTimeout(() => {
       if (initialFocusRef?.current) {
@@ -45,6 +50,9 @@ export function useDialogA11y(
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = prevOverflow;
+      if (scrollContainer) {
+        scrollContainer.style.overflowY = prevContainerOverflowY;
+      }
       const prev = previousFocusRef.current;
       if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
         prev.focus({ preventScroll: true });

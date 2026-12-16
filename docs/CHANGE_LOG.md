@@ -1,0 +1,26 @@
+# Change Log & Lessons Learned
+
+## 1. Audited Milestones & State Changes (Baseline `v2.6.0`)
+
+| Date | Milestone | Scope | Source Files Changed | Verified Evidence |
+| :--- | :--- | :--- | :--- | :--- |
+| 2026-12-16 | **M00.01** | Read-only Architecture KT, Component Registry (`SD-*`) & Safety Audit | `0` | Read-only audit across `20,091` lines; `npm run lint` (`0`), `npm run test` (`49/49` across 14 suites). |
+| 2026-12-16 | **M00.02** | Persist Master KT, `AGENTS.md`, Registry, Dependency & Storage Docs | `0` | Created `AGENTS.md` + `7` `docs/*.md` files (`338` lines total). Flagged pre-M00.02 external edit on `StotraSangrahView.tsx`. |
+| 2026-12-16 | **M01.01** | Source Baseline Verification, GitHub Comparison & Production Build | `0` (docs updated only) | `npm run lint` (`0`), `npm run test` (`49/49`), `vite build` (`0`, `45` precache entries / `5677.95 KiB`); GitHub `main` (`5fa761e3`, `v2.4.2`) diffed (`28` shared modified, `14` new local app/asset files, `0` GitHub-only); `StotraSangrahView.tsx` SHA-256 `67f9bc779df51edad95340f81b7649b5f701234c3b3c36c4d3a15d1c69a44398` (origin `UNVERIFIED`). |
+| 2026-12-16 | **M01.02** | Read-only Source Protection, Security, Asset & Hygiene Audit | `0` (docs only) | Audited `29` files (`7.49 MiB`) in `public/assets/aistudio/` (`2` KEEP, `27` PROPOSED EXCLUSION = `6.91 MiB`); verified `0` imports for `@google/genai` & `motion`; inspected `vite.config.ts:184` `__dirname` & `theme_color` mismatch; `0` secret regex hits; created `REQUIREMENTS_REGISTER.md` & `CHANGE_LOG.md`. |
+| 2026-12-16 | **M01.03** | Safe Source Protection & Hygiene Implementation *(Approved — COMPLETE)* | `2` config/manifest/pkg files (`vite.config.ts`, `package.json` + `bun.lock`) + `27` assets relocated | Owner verified `v2.6.0` ZIP + internal tarball (`119` files, SHA-256 `c99cb2489bc3a441a7b0ece57c4c23b97681cb9df6d522bab8e979434a19b290`). Moved `27` unreferenced files (`13` screenshots + `14` PDFs, `6.91 MiB`) to `.aistudio/private-archive/assets/aistudio/` (SHA-256 verified); updated `vite.config.ts` (`theme_color: '#7c2d12'`, `import.meta.dirname`); removed unused `motion` cleanly (`bun remove motion`, `bun.lock` consistent); retained `@google/genai` + Gemini config. `lint` (`0`), `test` (`49/49`), `build` (`0`, `0` warnings, precache `44` entries / `4901.09 KiB`, `dist/` `5.27 MiB`). |
+
+## 2. Approved Application Changes
+- **M01.03 (`2026-12-16`):**
+  - Relocated `27` unreferenced files (`13` PNG screenshots + `14` PDFs = `7,241,664 B`) from `public/assets/aistudio/` to `.aistudio/private-archive/assets/aistudio/`, preserving `img_2912_1024_edcd846d.jpg` and `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg`.
+  - Updated `vite.config.ts:32` (`theme_color: '#7c2d12'`) and `vite.config.ts:184` (`path.resolve(import.meta.dirname, '.')`).
+  - Removed unused `motion` via `bun remove motion` across `package.json` & `bun.lock`; retained `@google/genai` and Gemini capability config (`metadata.json`, `.env.example`) pending platform compatibility confirmation.
+
+## 3. Mistakes Caught & Preventive Checks
+
+| Date | Mistake / Discrepancy Caught | Root Cause | Preventive Check Added |
+| :--- | :--- | :--- | :--- |
+| 2026-12-16 (`M01.01`) | `PROJECT_MASTER_KT.md` & `COMPONENT_REGISTRY.md` cited `vite.config.ts:46-55` for PWA manifest `shortcuts` (`/?tab=saramrut`, `/?tab=japa`), whereas `dist/manifest.webmanifest` had no `shortcuts` field (`vite.config.ts:46-55` holds PWA `512x512`/`maskable` icons). | Relied on an earlier line-range summary instead of inspecting `vite.config.ts:27-59` & `dist/manifest.webmanifest`. | Always inspect actual built `dist/manifest.webmanifest` and exact config lines before documenting PWA manifest features (`AGENTS.md` §1). |
+| 2026-12-16 (`M01.02`) | `STORAGE_AND_API_AUDIT.md` listed `index.html:10` for `theme-color` and `7 core URLs` for `CORE_CALENDAR_PRECACHE_URLS`, and used overly broad "no SSRF / zero external API keys" wording. | Stale line reference (`index.html:17`), miscounted URL array (`6` URLs), and unhedged security summary. | Verify exact line numbers via `view_file`/`grep` and qualify security/offline statements with scope boundaries (allowlist vs arbitrary URL; storage quota/OS limits). |
+| 2026-12-16 (`M01.02`) | `IMG_9899_19bfe7fb.png` (`776.9 KiB` bug screenshot) was Workbox-precached into `dist/sw.js`, and `27` unreferenced chat uploads (`6.91 MiB`) entered `dist/`. | `vite.config.ts:62` `globIgnores` only matched `image_*.png` and `test_crop.jpg`, leaving `IMG_*.png` & `.pdf` uploads in `public/assets/aistudio/`. | Audit `dist/` file inventory after `vite build` and store non-runtime reference/chat uploads outside `public/`. |
+| 2026-12-16 (`M01.03`) | AI Studio container cannot provide an independent off-session backup autonomously (`NO_GIT_REPO`, no `GITHUB_TOKEN`/cloud storage), and workspace uses `bun.lock` rather than `package-lock.json`. | Ephemeral container filesystem is coupled to the AI Studio session unless exported via AI Studio UI or pushed externally; Bun manages the lockfile. | Require owner off-session export (`Download ZIP` / external Git backup branch) **before** mutating files, and inspect exact lockfile format (`bun.lock`) so `bun remove` updates it without upgrading unrelated dependencies. |

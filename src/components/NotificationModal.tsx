@@ -207,6 +207,15 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
       return;
     }
 
+    if (alarmResult.status === 'no_service_worker' && !periodicOk) {
+      setErrorMessage(
+        language === 'mr'
+          ? 'बॅकग्राउंड सर्व्हिस वर्कर अद्याप सक्रिय झाला नाही. कृपया काही सेकंदांनी पुन्हा प्रयत्न करा किंवा पान रिफ्रेश करा.'
+          : 'Background service worker did not activate in time. Please retry in a few seconds or reload the page.'
+      );
+      return;
+    }
+
     if (alarmResult.status === 'failed' && !periodicOk) {
       setErrorMessage(
         language === 'mr'

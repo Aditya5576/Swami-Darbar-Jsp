@@ -34,10 +34,10 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header
       id="app-top-header"
-      className="sticky top-0 z-40 bg-gradient-to-r from-orange-800 via-amber-700 to-orange-900 text-white shadow-md border-b border-amber-400/20 backdrop-blur-md pt-[env(safe-area-inset-top)]"
+      className="relative shrink-0 z-30 bg-gradient-to-r from-orange-900 via-orange-800 to-amber-800 text-white shadow-[0_6px_22px_-8px_rgba(124,45,18,0.45)] border-b border-amber-300/25 pt-[env(safe-area-inset-top)]"
     >
       {/* Top Gold Accent Shimmer */}
-      <div className="h-0.5 w-full bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-500 opacity-80" />
+      <div className="h-[2px] w-full bg-gradient-to-r from-amber-400 via-yellow-100 to-amber-400 opacity-85" />
 
       <div className="max-w-xl sm:max-w-4xl mx-auto pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand & Temple Identity — crisp and legible from 320px up */}
@@ -48,12 +48,15 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onOpenSplash}
             aria-label={language === 'mr' ? 'दर्शन स्क्रीन पहा' : 'View Splash Darshan'}
             title={language === 'mr' ? 'दर्शन स्क्रीन पहा' : 'View Splash Darshan'}
-            className="relative shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center active:scale-95 transition cursor-pointer group"
+            className="relative shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center active:scale-95 transition-transform duration-150 cursor-pointer group"
           >
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-amber-200 via-yellow-300 to-amber-500 p-0.5 shadow-sm ring-1 ring-amber-300/80 group-hover:ring-amber-200 flex items-center justify-center overflow-hidden">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-amber-200 via-yellow-300 to-amber-500 p-0.5 shadow-sm ring-1 ring-amber-200/80 group-hover:ring-white/80 flex items-center justify-center overflow-hidden transition">
               <img
                 src="/pwa-192x192.png"
                 alt="श्री स्वामी समर्थ सेवा केंद्र जयसिंगपूर"
+                width={40}
+                height={40}
+                decoding="async"
                 className="w-full h-full object-cover rounded-lg"
               />
             </div>
@@ -64,7 +67,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Responsive Title & Location Header — never crushes on 320px–375px screens */}
           <div className="min-w-0 flex-1">
-            <h1 className="text-[13px] sm:text-base font-black tracking-tight text-white leading-tight truncate">
+            <h1 className="text-[13px] sm:text-base font-black tracking-tight text-white leading-tight truncate drop-shadow-2xs">
               <span className="sm:hidden">
                 {language === 'mr' ? 'श्री स्वामी समर्थ दरबार' : 'Swami Samarth Darbar'}
               </span>
@@ -79,7 +82,7 @@ export const Header: React.FC<HeaderProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               title={language === 'mr' ? 'गूगल नकाशावर मंदिर स्थान पहा' : 'View Temple Location on Map'}
-              className="text-[10.5px] sm:text-xs text-amber-200 font-semibold leading-tight mt-0.5 inline-flex items-center gap-1 hover:text-white transition max-w-full"
+              className="text-[10.5px] sm:text-xs text-amber-200/95 font-semibold leading-tight mt-0.5 inline-flex items-center gap-1 hover:text-white transition-colors duration-150 max-w-full"
             >
               <MapPin className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-amber-300 shrink-0" />
               <span className="underline decoration-amber-300/50 underline-offset-2 truncate">
@@ -99,7 +102,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setLanguage(language === 'mr' ? 'en' : 'mr')}
             aria-label={language === 'mr' ? 'Switch to English' : 'मराठी भाषा निवडा'}
             title={language === 'mr' ? 'Switch to English' : 'मराठी भाषा निवडा'}
-            className="sm:hidden min-w-[44px] min-h-[44px] px-2 rounded-xl bg-amber-300/95 hover:bg-amber-200 text-orange-950 text-[11px] font-black border border-amber-200 active:scale-95 transition shadow-xs whitespace-nowrap flex items-center justify-center"
+            className="sm:hidden min-w-[44px] min-h-[44px] px-2 rounded-xl bg-gradient-to-b from-amber-200 to-amber-300 hover:from-amber-100 hover:to-amber-200 text-orange-950 text-[11px] font-black border border-amber-100/90 active:scale-95 transition-all duration-150 shadow-xs whitespace-nowrap flex items-center justify-center"
           >
             {language === 'mr' ? 'EN' : 'मराठी'}
           </button>
@@ -108,17 +111,17 @@ export const Header: React.FC<HeaderProps> = ({
           <div
             role="group"
             aria-label="Language selection"
-            className="hidden sm:flex items-center bg-orange-950/60 rounded-xl p-0.5 border border-amber-400/30 shadow-xs"
+            className="hidden sm:flex items-center bg-black/25 rounded-xl p-0.5 border border-amber-300/25 shadow-inner"
           >
             <button
               type="button"
               onClick={() => setLanguage('mr')}
               aria-label="मराठी भाषा"
               aria-pressed={language === 'mr'}
-              className={`min-h-[40px] px-2.5 py-1 rounded-lg text-xs font-black transition-all active:scale-95 whitespace-nowrap ${
+              className={`min-h-[40px] px-2.5 py-1 rounded-lg text-xs font-black transition-all duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
                 language === 'mr'
-                  ? 'bg-gradient-to-r from-amber-300 to-amber-400 text-orange-950 shadow-xs ring-1 ring-amber-200'
-                  : 'text-amber-100/80 hover:text-white'
+                  ? 'bg-gradient-to-r from-amber-200 to-amber-300 text-orange-950 shadow-xs ring-1 ring-amber-100'
+                  : 'text-amber-100/85 hover:text-white'
               }`}
             >
               मराठी
@@ -128,10 +131,10 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => setLanguage('en')}
               aria-label="English language"
               aria-pressed={language === 'en'}
-              className={`min-h-[40px] px-2.5 py-1 rounded-lg text-xs font-black transition-all active:scale-95 whitespace-nowrap ${
+              className={`min-h-[40px] px-2.5 py-1 rounded-lg text-xs font-black transition-all duration-150 active:scale-95 whitespace-nowrap cursor-pointer ${
                 language === 'en'
-                  ? 'bg-gradient-to-r from-amber-300 to-amber-400 text-orange-950 shadow-xs ring-1 ring-amber-200'
-                  : 'text-amber-100/80 hover:text-white'
+                  ? 'bg-gradient-to-r from-amber-200 to-amber-300 text-orange-950 shadow-xs ring-1 ring-amber-100'
+                  : 'text-amber-100/85 hover:text-white'
               }`}
             >
               EN
@@ -145,10 +148,10 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onOpenOfflineVault}
               aria-label={t('offlineVaultTitle')}
               title={t('offlineVaultTitle')}
-              className={`relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border active:scale-95 transition shadow-xs ${
+              className={`relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border active:scale-95 transition-all duration-150 shadow-xs cursor-pointer ${
                 !network.isOnline
                   ? 'bg-amber-300 text-orange-950 border-amber-100'
-                  : 'bg-orange-900/50 hover:bg-orange-900/80 text-amber-200 hover:text-white border-amber-400/30'
+                  : 'bg-white/10 hover:bg-white/20 text-amber-100 hover:text-white border-amber-200/25'
               }`}
             >
               {!network.isOnline ? (
@@ -165,7 +168,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onOpenNotifications}
             aria-label={t('dailyNotifications')}
             title={t('dailyNotifTitle')}
-            className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-orange-900/50 hover:bg-orange-900/80 text-amber-200 hover:text-white border border-amber-400/30 active:scale-95 transition shadow-xs"
+            className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-amber-100 hover:text-white border border-amber-200/25 active:scale-95 transition-all duration-150 shadow-xs cursor-pointer"
           >
             <Bell className="w-4 h-4" />
             {notifActive && (
@@ -178,7 +181,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onOpenSearch}
             aria-label={t('searchTitle')}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-orange-900/50 hover:bg-orange-900/80 text-amber-200 hover:text-white border border-amber-400/30 active:scale-95 transition shadow-xs"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-amber-100 hover:text-white border border-amber-200/25 active:scale-95 transition-all duration-150 shadow-xs cursor-pointer"
             title={t('searchTitle')}
           >
             <Search className="w-4 h-4" />
@@ -189,7 +192,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onGoToToday}
             aria-label={t('today')}
-            className="hidden sm:flex items-center gap-1 min-h-[44px] px-3 rounded-xl bg-orange-900/50 hover:bg-orange-900/80 text-white text-xs font-bold border border-amber-400/30 active:scale-95 transition shadow-xs whitespace-nowrap"
+            className="hidden sm:flex items-center gap-1 min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-amber-200/25 active:scale-95 transition-all duration-150 shadow-xs whitespace-nowrap cursor-pointer"
             title={t('today')}
           >
             <CalendarIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />

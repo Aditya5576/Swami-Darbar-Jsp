@@ -124,9 +124,7 @@ export function useNetworkStatus(): NetworkStatus {
   const isSlowConnection =
     connInfo.browserSaveData ||
     connInfo.effectiveType === 'slow-2g' ||
-    connInfo.effectiveType === '2g' ||
-    connInfo.effectiveType === '3g' ||
-    (connInfo.downlinkMbps !== null && connInfo.downlinkMbps > 0 && connInfo.downlinkMbps <= 1.2);
+    connInfo.effectiveType === '2g';
 
   const isDataSaverActive =
     dataSaverPreference === 'always' ||

@@ -1,12 +1,28 @@
 import { KUMUDINI_SEED_VIDEOS } from '../data/youtubeChannel';
+import { getMonthDays } from './calendarLogic';
+import { DATTA_JAYANTI_2026_DAYS } from '../data/dattaJayanti2026';
+import { GURUPITH_INFO } from '../data/calendar2026Data';
 
 const DB_NAME = 'swami_offline_vault_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'media_files';
 const VAULT_EVENT = 'swami-offline-vault-updated';
 const OFFLINE_CACHE_NAME = 'swami-offline-seva-assets-v1';
+export const CALENDAR_PRECACHE_CACHE_NAME = 'swami-core-calendar-data-v1';
+export const CALENDAR_PRECACHE_SNAPSHOT_URL = '/__offline-core-calendar-2026.json';
 const PREPARED_AT_KEY = 'swami_offline_seva_prepared_at';
+const CALENDAR_PRECACHE_AT_KEY = 'swami_core_calendar_precached_at';
 const CHANNEL_CACHE_KEY = 'swami_kumudini_videos_cache_v1';
+
+export const CORE_CALENDAR_PRECACHE_URLS = [
+  '/',
+  '/splash-murti-mobile.webp',
+  '/splash-murti-opt.webp',
+  '/splash-murti-opt.jpg',
+  '/pwa-192x192.png',
+  '/pwa-512x512.png',
+  '/datta-jayanti-poster-2026.jpg',
+] as const;
 
 export const TARAK_MANTRA_MEDIA_ID = 'tarak_mantra_9f5E0fBuJdU';
 export const MAX_OFFLINE_FILE_BYTES = 150 * 1024 * 1024; // 150 MB per devotional audio/video file
@@ -543,5 +559,178 @@ export async function prepareOfflineSevaApp(
     unreadableVaultCount: vaultIntegrity.unreadableCount,
     preparedAt,
     isPersisted,
+  };
+}
+
+export interface CalendarPrecacheReport {
+  status: OfflineReadinessStatus;
+  cacheStorageAvailable: boolean;
+  swNotified: boolean;
+  refreshedAssetsCount: number;
+  totalAssetsCount: number;
+  calendarDaysCached: number;
+  dattaSaptahDaysCached: number;
+  missingUrls: string[];
+  precachedAt: string | null;
+}
+
+export function getLastCalendarPrecacheTimestamp(): string | null {
+  try {
+    return localStorage.getItem(CALENDAR_PRECACHE_AT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+async function notifyServiceWorkerPrecache(urls: readonly string[]): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return false;
+    if (typeof reg.update === 'function') {
+      await reg.update().catch(() => {});
+    }
+    const targetWorker = reg.active || reg.waiting;
+    if (!targetWorker || typeof MessageChannel === 'undefined') return Boolean(reg.active);
+
+    return await new Promise<boolean>(resolve => {
+      const channel = new MessageChannel();
+      const timer = globalThis.setTimeout(() => resolve(true), 2500);
+      channel.port1.onmessage = ev => {
+        globalThis.clearTimeout(timer);
+        resolve(Boolean(ev.data?.ok));
+      };
+      try {
+        targetWorker.postMessage(
+          {
+            type: 'PRECACHE_CORE_CALENDAR',
+            cacheName: CALENDAR_PRECACHE_CACHE_NAME,
+            urls: [...urls],
+          },
+          [channel.port2]
+        );
+      } catch {
+        globalThis.clearTimeout(timer);
+        resolve(false);
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Explicitly refreshes & verifies the core calendar data snapshot (all 12 months of 2026,
+ * 9-day Datta Jayanti Saptah schedule, Darbar Aarti schedule) plus app shell and splash/poster
+ * assets in Cache Storage so devotees have 100% offline availability at network-restricted events.
+ */
+export async function precacheCoreCalendarData(
+  onProgress?: (percent: number, step: 'sw' | 'calendar' | 'assets' | 'done') => void
+): Promise<CalendarPrecacheReport> {
+  onProgress?.(15, 'sw');
+  await requestPersistentStorage();
+  const swNotified = await notifyServiceWorkerPrecache(CORE_CALENDAR_PRECACHE_URLS);
+
+  onProgress?.(40, 'calendar');
+  const months2026 = Array.from({ length: 12 }, (_, idx) => getMonthDays(idx + 1, 2026));
+  const calendarDaysCached = months2026.reduce((sum, days) => sum + days.length, 0);
+  const dattaSaptahDaysCached = DATTA_JAYANTI_2026_DAYS.length;
+
+  let cacheStorageAvailable = false;
+  let refreshedAssetsCount = 0;
+  let snapshotCached = false;
+  const missingUrls: string[] = [];
+
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(CALENDAR_PRECACHE_CACHE_NAME);
+      cacheStorageAvailable = true;
+
+      // 1. Store fresh verified core calendar JSON snapshot in Cache Storage
+      const snapshotPayload = JSON.stringify({
+        version: '2026-core-v1',
+        cachedAt: new Date().toISOString(),
+        year: 2026,
+        totalDays: calendarDaysCached,
+        dattaJayantiSaptah: DATTA_JAYANTI_2026_DAYS,
+        aartiTimings: GURUPITH_INFO.aartiTimings,
+        months: months2026,
+      });
+      await cache.put(
+        CALENDAR_PRECACHE_SNAPSHOT_URL,
+        new Response(snapshotPayload, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=31536000',
+          },
+        })
+      );
+      snapshotCached = Boolean(await cache.match(CALENDAR_PRECACHE_SNAPSHOT_URL));
+
+      // 2. Force-refresh core shell, responsive WebP splash, icons, and Datta Jayanti poster
+      onProgress?.(70, 'assets');
+      await Promise.all(
+        CORE_CALENDAR_PRECACHE_URLS.map(async url => {
+          let ok = false;
+          try {
+            const res = await fetch(url, { cache: 'reload' });
+            if (res.ok) {
+              await cache.put(url, res.clone());
+              ok = Boolean(await cache.match(url));
+            }
+          } catch {
+            // When offline, verify existing cached entry
+          }
+          if (!ok) {
+            const existing = (await cache.match(url)) || (await caches.match(url));
+            ok = Boolean(existing && (existing.ok || existing.type === 'opaque'));
+          }
+          if (ok) {
+            refreshedAssetsCount++;
+          } else {
+            missingUrls.push(url);
+          }
+        })
+      );
+    } catch {
+      cacheStorageAvailable = false;
+      missingUrls.push(...CORE_CALENDAR_PRECACHE_URLS);
+    }
+  } else {
+    missingUrls.push(...CORE_CALENDAR_PRECACHE_URLS);
+  }
+
+  const totalAssetsCount = CORE_CALENDAR_PRECACHE_URLS.length;
+  let status: OfflineReadinessStatus;
+  if (!cacheStorageAvailable || (!snapshotCached && refreshedAssetsCount === 0)) {
+    status = 'failed';
+  } else if (snapshotCached && refreshedAssetsCount === totalAssetsCount) {
+    status = 'ready';
+  } else {
+    status = 'partial';
+  }
+
+  const precachedAt = status !== 'failed' ? new Date().toISOString() : null;
+  try {
+    if (precachedAt) {
+      localStorage.setItem(CALENDAR_PRECACHE_AT_KEY, precachedAt);
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  onProgress?.(status === 'ready' ? 100 : status === 'partial' ? 80 : 0, 'done');
+
+  return {
+    status,
+    cacheStorageAvailable,
+    swNotified,
+    refreshedAssetsCount,
+    totalAssetsCount,
+    calendarDaysCached: snapshotCached ? calendarDaysCached : 0,
+    dattaSaptahDaysCached: snapshotCached ? dattaSaptahDaysCached : 0,
+    missingUrls,
+    precachedAt,
   };
 }

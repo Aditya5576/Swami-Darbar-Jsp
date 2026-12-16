@@ -285,5 +285,73 @@ self.addEventListener('message', (event) => {
         }
       })()
     );
+    return;
+  }
+
+  if (event.data.type === 'PRECACHE_CORE_CALENDAR') {
+    const cacheName =
+      typeof event.data.cacheName === 'string' && event.data.cacheName.trim()
+        ? event.data.cacheName.trim()
+        : 'swami-core-calendar-data-v1';
+    const rawUrls = Array.isArray(event.data.urls) ? event.data.urls : [];
+    const safeUrls = rawUrls.filter(
+      (u) => typeof u === 'string' && u.startsWith('/') && !u.startsWith('//')
+    );
+    const urlsToCache =
+      safeUrls.length > 0
+        ? safeUrls
+        : [
+            '/',
+            '/splash-murti-mobile.webp',
+            '/splash-murti-opt.webp',
+            '/splash-murti-opt.jpg',
+            '/pwa-192x192.png',
+            '/pwa-512x512.png',
+            '/datta-jayanti-poster-2026.jpg',
+          ];
+
+    event.waitUntil(
+      (async () => {
+        if (typeof caches === 'undefined') {
+          replyToMessagePort(event, { ok: false, reason: 'cache_unavailable', refreshedCount: 0, totalCount: urlsToCache.length });
+          return;
+        }
+        try {
+          const cache = await caches.open(cacheName);
+          let refreshedCount = 0;
+          await Promise.all(
+            urlsToCache.map(async (url) => {
+              try {
+                const res = await fetch(url, { cache: 'reload' });
+                if (res && res.ok) {
+                  await cache.put(url, res.clone());
+                  refreshedCount++;
+                  return;
+                }
+              } catch {
+                // Fall back to existing cached copy when offline
+              }
+              const existing = (await cache.match(url)) || (await caches.match(url));
+              if (existing) {
+                refreshedCount++;
+              }
+            })
+          );
+          replyToMessagePort(event, {
+            ok: refreshedCount > 0,
+            refreshedCount,
+            totalCount: urlsToCache.length,
+          });
+        } catch (err) {
+          replyToMessagePort(event, {
+            ok: false,
+            reason: 'failed',
+            refreshedCount: 0,
+            totalCount: urlsToCache.length,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      })()
+    );
   }
 });

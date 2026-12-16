@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useRef, startTransition, Suspense, lazy } from 'react';
 import { Header } from './components/Header';
 import { CalendarView } from './components/CalendarView';
 import { DayDetailsModal } from './components/DayDetailsModal';
@@ -13,7 +13,6 @@ import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import type { DayData } from './types/calendar';
 import { getTodayDateInfo } from './utils/calendarLogic';
 import { initDailyNotificationScheduler } from './utils/notificationService';
-import { templeSound } from './utils/audioChime';
 import { SplashScreen } from './components/SplashScreen';
 import { WhatsNewModal } from './components/WhatsNewModal';
 import {
@@ -21,22 +20,56 @@ import {
   hasUnreadRelease,
   markReleaseAsSeen,
 } from './data/releaseNotes';
-import { MapPin } from 'lucide-react';
+import { MapPin, ChevronRight } from 'lucide-react';
 import { GURUPITH_INFO } from './data/calendar2026Data';
+
+// Tab index order drives crisp directional slide+fade transitions between tabs
+const TAB_ORDER: Record<MainTabType, number> = {
+  calendar: 0,
+  festivals: 1,
+  saramrut: 2,
+  nitya_seva: 3,
+  muhurat_info: 4,
+};
+
+// Reusable chunk loaders enable zero-spinner intent prefetch on touch/hover and smart idle warm-up
+const loadFestivalsView = () => import('./components/FestivalsView');
+const loadSaramrutView = () => import('./components/SaramrutView');
+const loadNityaSevaView = () => import('./components/NityaSevaView');
+const loadMuhuratView = () => import('./components/MuhuratAndSevaMargView');
+
+const TAB_PREFETCHERS: Partial<Record<MainTabType, () => Promise<unknown>>> = {
+  festivals: loadFestivalsView,
+  saramrut: loadSaramrutView,
+  nitya_seva: loadNityaSevaView,
+  muhurat_info: loadMuhuratView,
+};
+
+const prefetchedTabs = new Set<MainTabType>();
+
+function prefetchTabChunk(tab: MainTabType) {
+  if (prefetchedTabs.has(tab)) return;
+  const loader = TAB_PREFETCHERS[tab];
+  if (!loader) return;
+  prefetchedTabs.add(tab);
+  void loader().catch(() => {
+    prefetchedTabs.delete(tab);
+  });
+}
 
 // Lazy-loaded secondary tabs and modals reduce initial startup payload (AUD-10).
 // Workbox precaches all generated JS chunks so every tab remains 100% offline-ready.
 const FestivalsView = lazy(() =>
-  import('./components/FestivalsView').then(m => ({ default: m.FestivalsView }))
+  loadFestivalsView().then(m => ({ default: m.FestivalsView }))
 );
 const SaramrutView = lazy(() =>
-  import('./components/SaramrutView').then(m => ({ default: m.SaramrutView }))
+  loadSaramrutView().then(m => ({ default: m.SaramrutView }))
 );
 const NityaSevaView = lazy(() =>
-  import('./components/NityaSevaView').then(m => ({ default: m.NityaSevaView }))
+  loadNityaSevaView().then(m => ({ default: m.NityaSevaView }))
 );
 const MuhuratAndSevaMargView = lazy(() =>
-  import('./components/MuhuratAndSevaMargView').then(m => ({ default: m.MuhuratAndSevaMargView }))
+  loadMuhuratView().then(m => ({ default: m.MuhuratAndSevaMargView }))
 );
 const SearchModal = lazy(() =>
   import('./components/SearchModal').then(m => ({ default: m.SearchModal }))
@@ -50,10 +83,21 @@ const OfflineVaultModal = lazy(() =>
 
 function TabLoadingFallback({ language }: { language: 'mr' | 'en' }) {
   return (
-    <div className="rounded-3xl bg-white border border-orange-100 p-8 text-center shadow-xs">
-      <p className="text-xs font-bold text-orange-800">
-        {language === 'mr' ? '॥ श्री स्वामी समर्थ ॥ लोड होत आहे...' : 'Loading Seva...'}
-      </p>
+    <div
+      aria-busy="true"
+      className="space-y-3 nav-transition-fade"
+    >
+      <div className="rounded-3xl bg-white border border-orange-100/90 p-5 shadow-xs space-y-3">
+        <div className="h-5 w-44 rounded-lg bg-orange-100/80 skeleton-shimmer" />
+        <div className="h-3.5 w-64 max-w-full rounded-md bg-amber-100/70 skeleton-shimmer" />
+        <div className="grid grid-cols-2 gap-2.5 pt-2">
+          <div className="h-20 rounded-2xl bg-orange-50/90 skeleton-shimmer" />
+          <div className="h-20 rounded-2xl bg-amber-50/90 skeleton-shimmer" />
+        </div>
+        <p className="text-[11px] font-bold text-orange-800/80 text-center pt-1">
+          {language === 'mr' ? '॥ श्री स्वामी समर्थ ॥ लोड होत आहे...' : 'Loading Seva...'}
+        </p>
+      </div>
     </div>
   );
 }
@@ -61,6 +105,7 @@ function TabLoadingFallback({ language }: { language: 'mr' | 'en' }) {
 function AppContent() {
   const { language, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<MainTabType>('calendar');
+  const [navDirection, setNavDirection] = useState<'forward' | 'backward' | 'fade'>('fade');
   const [showSplash, setShowSplash] = useState(true);
 
   // Automatic today date detection: dynamically opens today's year, month & date
@@ -73,6 +118,99 @@ function AppContent() {
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isOfflineVaultOpen, setIsOfflineVaultOpen] = useState(false);
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
+
+  const scrollAppToTop = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const container = scrollContainerRef.current;
+    if (container) {
+      if (container.scrollTop > 8) {
+        container.scrollTo({ top: 0, behavior });
+      }
+      return;
+    }
+    if (typeof window !== 'undefined' && window.scrollY > 8) {
+      window.scrollTo({ top: 0, behavior });
+    }
+  }, []);
+
+  const handleTabChange = useCallback(
+    (nextTab: MainTabType) => {
+      // Dismiss mobile virtual keyboard cleanly before switching tabs so iOS viewport never shifts
+      if (typeof document !== 'undefined') {
+        const active = document.activeElement as HTMLElement | null;
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+          active.blur();
+        }
+      }
+      if (nextTab === activeTab) {
+        scrollAppToTop('smooth');
+        return;
+      }
+      const nextDirection =
+        TAB_ORDER[nextTab] >= TAB_ORDER[activeTab] ? 'forward' : 'backward';
+      prefetchTabChunk(nextTab);
+      startTransition(() => {
+        setNavDirection(nextDirection);
+        setActiveTab(nextTab);
+      });
+      scrollAppToTop('auto');
+    },
+    [activeTab, scrollAppToTop]
+  );
+
+  // Guard against iOS Safari / standalone PWA outer-viewport scroll drift when virtual keyboard opens/closes
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const snapOuterViewport = () => {
+      if (window.scrollY !== 0 || window.scrollX !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+    const handleFocusOut = () => {
+      window.setTimeout(snapOuterViewport, 60);
+    };
+    window.addEventListener('scroll', snapOuterViewport, { passive: true });
+    window.addEventListener('focusout', handleFocusOut);
+    window.visualViewport?.addEventListener('resize', snapOuterViewport);
+    window.visualViewport?.addEventListener('scroll', snapOuterViewport);
+    return () => {
+      window.removeEventListener('scroll', snapOuterViewport);
+      window.removeEventListener('focusout', handleFocusOut);
+      window.visualViewport?.removeEventListener('resize', snapOuterViewport);
+      window.visualViewport?.removeEventListener('scroll', snapOuterViewport);
+    };
+  }, []);
+
+  // Respectful idle chunk warm-up: preloads primary tabs on normal networks once splash clears,
+  // skipping automatically on Data-Saver or 2G so low-bandwidth devices stay ultra-light.
+  useEffect(() => {
+    if (showSplash || typeof window === 'undefined' || typeof navigator === 'undefined') return;
+    if (!navigator.onLine) return;
+    const conn = (navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }).connection;
+    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+      return;
+    }
+
+    const warmUp = () => {
+      prefetchTabChunk('festivals');
+      prefetchTabChunk('nitya_seva');
+      prefetchTabChunk('muhurat_info');
+    };
+
+    const winWithIdle = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (typeof winWithIdle.requestIdleCallback === 'function') {
+      const idleId = winWithIdle.requestIdleCallback(warmUp, { timeout: 1800 });
+      return () => winWithIdle.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(warmUp, 900);
+    return () => window.clearTimeout(timer);
+  }, [showSplash]);
 
   const handleSplashFinish = () => {
     setShowSplash(false);
@@ -88,7 +226,6 @@ function AppContent() {
 
   // Initialize daily notification scheduler and sync user preferences with Service Worker
   useEffect(() => {
-    templeSound.preloadVoiceBuffer();
     const cleanup = initDailyNotificationScheduler(language);
     return () => cleanup();
   }, [language]);
@@ -138,7 +275,7 @@ function AppContent() {
     setCurrentYear(today.year);
     setCurrentMonth(today.monthNumber);
     setSelectedDay(today.dayData);
-    setActiveTab('calendar');
+    handleTabChange('calendar');
   };
 
   // Build today's top dynamic banner highlight
@@ -168,9 +305,19 @@ function AppContent() {
     return language === 'mr' ? `आजची तिथी: ${d.tithi} (${d.paksha} पक्ष)${est}` : `Today's Tithi: ${d.tithi}${est}`;
   })();
 
+  const navTransitionClass =
+    navDirection === 'forward'
+      ? 'nav-transition-forward'
+      : navDirection === 'backward'
+      ? 'nav-transition-backward'
+      : 'nav-transition-fade';
+
   return (
-    <div className="min-h-dvh bg-amber-50/40 text-slate-800 flex flex-col font-['Poppins','Baloo_2',sans-serif]">
-      {/* Top App Header with Language Switcher, Offline Vault, Notifications & Search */}
+    <div
+      id="app-shell"
+      className="fixed inset-0 h-dvh w-full overflow-hidden bg-gradient-to-b from-amber-50/75 via-orange-50/25 to-amber-50/65 text-slate-800 flex flex-col font-['Poppins','Baloo_2',sans-serif]"
+    >
+      {/* Top App Header — pinned flex-none sibling (never scrolls off-screen on iOS/Android) */}
       <Header
         currentYear={currentYear}
         onOpenSearch={() => setIsSearchOpen(true)}
@@ -180,83 +327,96 @@ function AppContent() {
         onOpenSplash={() => setShowSplash(true)}
       />
 
-      {/* Main Content Area — reserves bottom space dynamically & respects both landscape safe-area edges */}
-      <main className="flex-1 max-w-xl mx-auto w-full pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-4 pt-2.5 sm:pt-4 pb-[calc(var(--app-bottom-nav-height,4.5rem)+1.5rem)]">
-        {/* Dynamic Today's Special Alert Banner */}
-        {activeTab === 'calendar' && (
-          <button
-            type="button"
-            onClick={() => setSelectedDay(todayInfo.dayData)}
-            className="w-full min-h-[60px] text-left mb-2.5 sm:mb-3.5 cursor-pointer rounded-2xl bg-gradient-to-r from-orange-600 via-amber-600 to-orange-700 p-2.5 sm:p-3 text-white shadow-md shadow-orange-950/10 flex items-center justify-between gap-2 transition active:scale-[0.99]"
-          >
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <div className="relative shrink-0">
-                <img
-                  src="/pwa-192x192.png"
-                  alt="श्री स्वामी समर्थ"
-                  className="w-10 h-10 rounded-xl object-cover ring-2 ring-amber-300/80 shadow-xs"
-                />
-                <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-[9px] font-black text-white border border-white">
-                  {todayInfo.dayData.isSwamiSpecial ? 'ॐ' : todayInfo.dayData.dayOfMonth}
-                </span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[9px] font-black uppercase shrink-0">
-                    {t('today')}
+      {/* Isolated Scrollable Main Canvas — strictly bounded between Header & BottomNav so BottomNav can never float mid-screen */}
+      <main
+        id="app-scroll-container"
+        ref={scrollContainerRef}
+        className="app-scroll-container flex-1 min-h-0 overflow-y-auto overflow-x-clip w-full"
+      >
+        <div className="max-w-xl mx-auto w-full pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-4 pt-2.5 sm:pt-4 pb-[max(1.75rem,calc(var(--app-bottom-nav-height,4.5rem)*0.3))]">
+          {/* Directional GPU-composited Tab Transition Container */}
+          <div key={activeTab} className={navTransitionClass}>
+          {/* Dynamic Today's Special Alert Banner */}
+          {activeTab === 'calendar' && (
+            <button
+              type="button"
+              onClick={() => setSelectedDay(todayInfo.dayData)}
+              className="group w-full min-h-[62px] text-left mb-2.5 sm:mb-3.5 cursor-pointer rounded-2xl bg-gradient-to-r from-orange-700 via-orange-600 to-amber-600 p-2.5 sm:p-3 text-white shadow-[0_10px_24px_-12px_rgba(194,65,12,0.55)] ring-1 ring-inset ring-amber-200/30 flex items-center justify-between gap-2 transition-all duration-150 hover:shadow-[0_12px_28px_-10px_rgba(194,65,12,0.65)] active:scale-[0.985]"
+            >
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="relative shrink-0">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="श्री स्वामी समर्थ"
+                    width={40}
+                    height={40}
+                    decoding="async"
+                    className="w-10 h-10 rounded-xl object-cover ring-2 ring-amber-200/85 shadow-xs"
+                  />
+                  <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-[9px] font-black text-white border border-white tabular-nums">
+                    {todayInfo.dayData.isSwamiSpecial ? 'ॐ' : todayInfo.dayData.dayOfMonth}
                   </span>
-                  <p className="text-[11px] text-amber-100 font-bold truncate">
-                    {todayInfo.dayData.marathiDayName} · {todayInfo.dayData.tithi}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-200 shrink-0">
+                      {t('today')}
+                    </span>
+                    <span className="text-amber-300/60 shrink-0">·</span>
+                    <p className="text-[11px] text-amber-100 font-bold truncate">
+                      {todayInfo.dayData.marathiDayName} · {todayInfo.dayData.tithi}
+                    </p>
+                  </div>
+                  <p className="text-xs sm:text-sm font-black text-white leading-tight mt-0.5 truncate">
+                    {todayOccasionText}
                   </p>
                 </div>
-                <p className="text-xs sm:text-sm font-black text-white leading-tight mt-0.5 truncate">
-                  {todayOccasionText}
-                </p>
               </div>
-            </div>
-            <span className="shrink-0 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white text-orange-800 text-[11px] font-black shadow-xs whitespace-nowrap flex items-center">
-              {t('viewDetails')}
-            </span>
-          </button>
-        )}
+              <span className="shrink-0 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/95 group-hover:bg-white text-orange-800 text-[11px] font-black shadow-xs whitespace-nowrap flex items-center gap-0.5 transition-colors">
+                <span>{t('viewDetails')}</span>
+                <ChevronRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+              </span>
+            </button>
+          )}
 
-        {/* Tab 1: Calendar View (Eager for instant startup) */}
-        {activeTab === 'calendar' && (
-          <CalendarView
-            currentYear={currentYear}
-            currentMonth={currentMonth}
-            onChangeYear={setCurrentYear}
-            onChangeMonth={setCurrentMonth}
-            onSelectDay={setSelectedDay}
-            selectedDateStr={selectedDay?.date}
-          />
-        )}
-
-        {/* Tab 2–5: Lazy-loaded Views */}
-        <Suspense fallback={<TabLoadingFallback language={language} />}>
-          {activeTab === 'festivals' && (
-            <FestivalsView
+          {/* Tab 1: Calendar View (Eager for instant startup) */}
+          {activeTab === 'calendar' && (
+            <CalendarView
               currentYear={currentYear}
+              currentMonth={currentMonth}
               onChangeYear={setCurrentYear}
+              onChangeMonth={setCurrentMonth}
               onSelectDay={setSelectedDay}
+              selectedDateStr={selectedDay?.date}
             />
           )}
 
-          {activeTab === 'saramrut' && <SaramrutView />}
+          {/* Tab 2–5: Lazy-loaded Views (prefetched on intent & idle for instant switching) */}
+          <Suspense fallback={<TabLoadingFallback language={language} />}>
+            {activeTab === 'festivals' && (
+              <FestivalsView
+                currentYear={currentYear}
+                onChangeYear={setCurrentYear}
+                onSelectDay={setSelectedDay}
+              />
+            )}
 
-          {activeTab === 'nitya_seva' && (
-            <NityaSevaView onOpenOfflineVault={() => setIsOfflineVaultOpen(true)} />
-          )}
+            {activeTab === 'saramrut' && <SaramrutView />}
 
-          {activeTab === 'muhurat_info' && <MuhuratAndSevaMargView />}
-        </Suspense>
+            {activeTab === 'nitya_seva' && (
+              <NityaSevaView onOpenOfflineVault={() => setIsOfflineVaultOpen(true)} />
+            )}
+
+            {activeTab === 'muhurat_info' && <MuhuratAndSevaMargView />}
+          </Suspense>
+        </div>
 
         {/* Clean, Devotional Spiritual Footer */}
-        <footer className="mt-8 pt-4 pb-2 border-t border-orange-200/50 text-center space-y-2">
+        <footer className="mt-8 pt-4 pb-2 border-t border-orange-200/55 text-center space-y-2">
           <p className="text-xs font-bold text-orange-950/80 leading-relaxed max-w-md mx-auto px-2">
             {t('footerJaighosh')}
           </p>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 text-[11px] text-amber-800 font-semibold text-center">
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-amber-800 font-semibold text-center">
             <span className="font-bold">
               {language === 'mr'
                 ? 'श्री स्वामी समर्थ सेवा दरबार, जयसिंगपूर'
@@ -272,10 +432,33 @@ function AppContent() {
               <MapPin className="w-3 h-3 text-red-600 shrink-0" />
               <span>{language === 'mr' ? 'मंदिर स्थान (Google Maps)' : 'Temple Location'}</span>
             </a>
+            <span>•</span>
+            <a
+              href={GURUPITH_INFO.instagramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-rose-700 hover:text-rose-900 underline inline-flex items-center gap-1 font-bold whitespace-nowrap"
+            >
+              <svg
+                className="w-3 h-3 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+              </svg>
+              <span>Instagram</span>
+            </a>
           </div>
-          <div className="flex items-center justify-center flex-wrap gap-x-2 gap-y-1 text-[10px] text-slate-400">
-            <span className="whitespace-nowrap">{t('footerEdition')}</span>
-            <span aria-hidden="true">·</span>
+          <div className="flex flex-col sm:flex-row items-center justify-center flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-slate-400 px-2 max-w-full">
+            <span className="break-words text-center leading-snug max-w-full">{t('footerEdition')}</span>
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
             <button
               type="button"
               onClick={() => setIsWhatsNewOpen(true)}
@@ -285,13 +468,21 @@ function AppContent() {
             </button>
           </div>
         </footer>
+        </div>
       </main>
+
+      {/* Mobile-first Bottom Navigation Bar — pinned flex-none sibling (physically locked to viewport bottom) */}
+      <BottomNav
+        activeTab={activeTab}
+        onChangeTab={handleTabChange}
+        onPrefetchTab={prefetchTabChunk}
+      />
 
       {/* Day Details Modal */}
       <DayDetailsModal
         day={selectedDay}
         onClose={() => setSelectedDay(null)}
-        onSelectNityaSevaTab={() => setActiveTab('nitya_seva')}
+        onSelectNityaSevaTab={() => handleTabChange('nitya_seva')}
       />
 
       {/* Lazy-loaded Modals (mounted only when opened) */}
@@ -331,12 +522,6 @@ function AppContent() {
 
       {/* Devotional Splash Screen featuring Jaysingpur Murti Photo */}
       {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
-
-      {/* Mobile-first Bottom Navigation Bar */}
-      <BottomNav
-        activeTab={activeTab}
-        onChangeTab={setActiveTab}
-      />
     </div>
   );
 }

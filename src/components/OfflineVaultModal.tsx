@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Music,
   Download,
+  Database,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useDialogA11y } from '../hooks/useDialogA11y';
@@ -26,6 +27,7 @@ import {
   type VaultStorageSummary,
   type OfflinePrepareReport,
   type OfflineReadinessStatus,
+  type CalendarPrecacheReport,
   TARAK_MANTRA_MEDIA_ID,
   listOfflineMediaMeta,
   getVaultStorageSummary,
@@ -33,8 +35,10 @@ import {
   deleteOfflineMedia,
   getOfflineMedia,
   prepareOfflineSevaApp,
+  precacheCoreCalendarData,
   getLastPreparedTimestamp,
   getLastPreparedStatus,
+  getLastCalendarPrecacheTimestamp,
   isServiceWorkerActive,
   subscribeVaultChanges,
   formatBytes,
@@ -90,6 +94,12 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
   const [isPreparing, setIsPreparing] = useState(false);
   const [prepareProgress, setPrepareProgress] = useState(0);
   const [prepareStatusMsg, setPrepareStatusMsg] = useState<string | null>(null);
+  const [isPrecachingCalendar, setIsPrecachingCalendar] = useState(false);
+  const [precacheProgress, setPrecacheProgress] = useState(0);
+  const [calendarPrecacheReport, setCalendarPrecacheReport] = useState<CalendarPrecacheReport | null>(null);
+  const [lastCalendarPrecachedAt, setLastCalendarPrecachedAt] = useState<string | null>(() =>
+    getLastCalendarPrecacheTimestamp()
+  );
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [previewRecord, setPreviewRecord] = useState<OfflineMediaRecord | null>(null);
@@ -130,6 +140,7 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
     setSwActive(activeSw || Boolean((window as unknown as { __SWAMI_SW_OFFLINE_READY__?: boolean }).__SWAMI_SW_OFFLINE_READY__));
     setLastPreparedAt(getLastPreparedTimestamp());
     setReadinessStatus(getLastPreparedStatus());
+    setLastCalendarPrecachedAt(getLastCalendarPrecacheTimestamp());
   }, []);
 
   useEffect(() => {
@@ -198,6 +209,36 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
       );
     } finally {
       setIsPreparing(false);
+    }
+  };
+
+  const handlePrecacheCalendar = async () => {
+    setIsPrecachingCalendar(true);
+    setPrecacheProgress(12);
+    setFeedbackMsg(null);
+    try {
+      const report = await precacheCoreCalendarData(pct => {
+        setPrecacheProgress(pct);
+      });
+      setCalendarPrecacheReport(report);
+      if (report.precachedAt) {
+        setLastCalendarPrecachedAt(report.precachedAt);
+      }
+      await refreshVaultState();
+    } catch {
+      setCalendarPrecacheReport({
+        status: 'failed',
+        cacheStorageAvailable: false,
+        swNotified: false,
+        refreshedAssetsCount: 0,
+        totalAssetsCount: 0,
+        calendarDaysCached: 0,
+        dattaSaptahDaysCached: 0,
+        missingUrls: [],
+        precachedAt: null,
+      });
+    } finally {
+      setIsPrecachingCalendar(false);
     }
   };
 
@@ -361,25 +402,94 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handlePrepareOffline}
-              disabled={isPreparing}
-              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 text-center shadow-sm transition active:scale-[0.99] disabled:opacity-70 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-4 h-4 shrink-0 ${isPreparing ? 'animate-spin' : ''}`} />
-              <span className="truncate">
-                {isPreparing ? t('preparingOfflineBtn') : t('prepareOfflineBtn')}
-              </span>
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={handlePrepareOffline}
+                disabled={isPreparing || isPrecachingCalendar}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 text-center shadow-sm transition active:scale-[0.99] disabled:opacity-70 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 shrink-0 ${isPreparing ? 'animate-spin' : ''}`} />
+                <span className="truncate">
+                  {isPreparing ? t('preparingOfflineBtn') : t('prepareOfflineBtn')}
+                </span>
+              </button>
 
-            {isPreparing && (
+              {/* Dedicated Explicit Pre-cache Refresh Button for Core Calendar Data */}
+              <button
+                type="button"
+                onClick={handlePrecacheCalendar}
+                disabled={isPrecachingCalendar || isPreparing}
+                aria-label={t('precacheCalendarBtn')}
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100/90 text-orange-950 border border-orange-300/90 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 text-center shadow-2xs transition active:scale-[0.99] disabled:opacity-70 whitespace-nowrap cursor-pointer"
+              >
+                <Database className={`w-4 h-4 text-orange-700 shrink-0 ${isPrecachingCalendar ? 'animate-pulse' : ''}`} />
+                <span className="truncate">
+                  {isPrecachingCalendar ? t('precachingCalendarBtn') : t('precacheCalendarBtn')}
+                </span>
+              </button>
+              <p className="text-[11px] text-slate-600 leading-snug px-0.5">
+                {t('precacheCalendarHint')}
+              </p>
+            </div>
+
+            {(isPreparing || isPrecachingCalendar) && (
               <div className="w-full h-2 rounded-full bg-orange-100 overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-orange-500 to-amber-500 transition-all duration-300"
-                  style={{ width: `${prepareProgress}%` }}
+                  style={{ width: `${isPrecachingCalendar ? precacheProgress : prepareProgress}%` }}
                 />
               </div>
+            )}
+
+            {calendarPrecacheReport && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`rounded-xl px-3 py-2 text-xs font-bold flex items-start gap-2 border ${
+                  calendarPrecacheReport.status === 'ready'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : calendarPrecacheReport.status === 'partial'
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                {calendarPrecacheReport.status === 'ready' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-0.5 min-w-0">
+                  <p>
+                    {calendarPrecacheReport.status === 'ready'
+                      ? language === 'mr'
+                        ? `मुख्य दिनदर्शिका प्री-कॅश पूर्ण! (${toMarathiDigits(calendarPrecacheReport.calendarDaysCached)} दिवस · ${toMarathiDigits(calendarPrecacheReport.dattaSaptahDaysCached)} दत्त सप्ताह दिन · ${toMarathiDigits(calendarPrecacheReport.refreshedAssetsCount)}/${toMarathiDigits(calendarPrecacheReport.totalAssetsCount)} मुख्य फाईल्स)`
+                        : `Core calendar pre-cached! (${calendarPrecacheReport.calendarDaysCached} days · ${calendarPrecacheReport.dattaSaptahDaysCached} Datta Saptah days · ${calendarPrecacheReport.refreshedAssetsCount}/${calendarPrecacheReport.totalAssetsCount} core assets)`
+                      : calendarPrecacheReport.status === 'partial'
+                      ? language === 'mr'
+                        ? `कॅलेंडर डेटा जतन झाला (${toMarathiDigits(calendarPrecacheReport.calendarDaysCached)} दिवस), ${toMarathiDigits(calendarPrecacheReport.refreshedAssetsCount)}/${toMarathiDigits(calendarPrecacheReport.totalAssetsCount)} फाईल्स रिफ्रेश.`
+                        : `Calendar snapshot saved (${calendarPrecacheReport.calendarDaysCached} days), ${calendarPrecacheReport.refreshedAssetsCount}/${calendarPrecacheReport.totalAssetsCount} assets refreshed.`
+                      : language === 'mr'
+                      ? 'प्री-कॅश रिफ्रेश पूर्ण होऊ शकले नाही (Cache Storage उपलब्ध नाही).'
+                      : 'Pre-cache refresh failed (Cache Storage unavailable).'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {lastCalendarPrecachedAt && !calendarPrecacheReport && (
+              <p className="text-[11px] font-semibold text-emerald-800 bg-emerald-50/70 border border-emerald-200/80 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 tabular-nums">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate">
+                  {t('precacheCalendarLastUpdated')}{' '}
+                  {new Date(lastCalendarPrecachedAt).toLocaleString(language === 'mr' ? 'mr-IN' : 'en-IN', {
+                    day: '2-digit',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </p>
             )}
 
             {prepareStatusMsg && (

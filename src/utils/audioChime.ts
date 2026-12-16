@@ -12,19 +12,6 @@ class TempleSoundManager {
   private isDecodingVoice = false;
   private voiceAudioElement: HTMLAudioElement | null = null;
 
-  constructor() {
-    if (typeof window !== 'undefined') {
-      // Warm up audio buffer on first interaction
-      const warmup = () => {
-        this.preloadVoiceBuffer();
-        window.removeEventListener('pointerdown', warmup);
-        window.removeEventListener('keydown', warmup);
-      };
-      window.addEventListener('pointerdown', warmup, { once: true, passive: true });
-      window.addEventListener('keydown', warmup, { once: true, passive: true });
-    }
-  }
-
   public getAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {

@@ -1,4 +1,5 @@
-import { DayData, MonthMeta, NityaSevaItem, SevaDepartment, ShubhMuhuratItem } from '../types/calendar';
+import { DayData, FestivalEvent, MonthMeta, NityaSevaItem, SevaDepartment, ShubhMuhuratItem } from '../types/calendar';
+import { DATTA_JAYANTI_2026_INFO, getDattaJayantiScheduleByDate } from './dattaJayanti2026';
 
 export const MARATHI_DAYS = ['रविवार', 'सोमवार', 'मंगळवार', 'बुधवार', 'गुरुवार', 'शुक्रवार', 'शनिवार'];
 export const MARATHI_DAYS_SHORT = ['रवि', 'सोम', 'मंगळ', 'बुध', 'गुरु', 'शुक्र', 'शनि'];
@@ -419,10 +420,39 @@ export function generate2026DaysForMonth(monthNumber: number): DayData[] {
     const dayOfYear = Math.floor((Date.UTC(2026, monthNumber - 1, day) - Date.UTC(2026, 0, 1)) / (1000 * 60 * 60 * 24));
     const astroNakshatra = nakshatraCycle[(dayOfYear + 3) % 27];
 
+    const dattaSaptah = monthNumber === 12 ? getDattaJayantiScheduleByDate(dateStr) : null;
+
     // Daily Swami guidance advice
-    const dailyGuidance = dayOfWeek === 4
+    const dailyGuidance = dattaSaptah
+      ? `श्रीदत्त जयंती सप्ताह (${dattaSaptah.phaseMr}): ${dattaSaptah.ritualsMr.join(', ')}. ${DATTA_JAYANTI_2026_INFO.dailyYagTimeMr}.`
+      : dayOfWeek === 4
       ? 'आज गुरुवार: स्वामी समर्थांचा वार! श्री स्वामी समर्थ नामजप १०८ वेळा व तारक मंत्र पठण करावे.'
       : (day % 7 === 0 ? 'सत्संग व सेवाभाव हाच मनःशांतीचा खरा मार्ग आहे.' : 'सकारात्मक विचार ठेवा, निशंक राहा - स्वामी आपल्या सोबत आहेत.');
+
+    const mergedFestivals: FestivalEvent[] = [...(raw?.festivals || [])];
+    if (dattaSaptah) {
+      const existingDattaIdx = mergedFestivals.findIndex(f => f.id === 'datta-jayanti-26');
+      if (existingDattaIdx >= 0) {
+        const existing = mergedFestivals[existingDattaIdx];
+        mergedFestivals[existingDattaIdx] = {
+          ...existing,
+          title: 'श्री दत्त जयंती महामहोत्सव (दुपारी १२:३९ वा. जन्मोत्सव)',
+          titleEn: 'Shree Datta Jayanti Mahotsav (12:39 PM Janmotsav)',
+          description: `${dattaSaptah.ritualsMr.join(' • ')}. ${DATTA_JAYANTI_2026_INFO.dailyYagTimeMr}. स्थळ: ${DATTA_JAYANTI_2026_INFO.venueMr}.`,
+          sevaSuggestion: `${dattaSaptah.sevaSuggestionMr} ${DATTA_JAYANTI_2026_INFO.prahareWomenMr} | ${DATTA_JAYANTI_2026_INFO.prahareMenMr}.`,
+        };
+      } else {
+        mergedFestivals.unshift({
+          id: `datta-saptah-${dateStr}`,
+          title: dattaSaptah.titleMr,
+          titleEn: dattaSaptah.titleEn,
+          category: 'swami',
+          isMajor: true,
+          description: `${dattaSaptah.phaseMr} — ${dattaSaptah.ritualsMr.join(', ')}. ${DATTA_JAYANTI_2026_INFO.dailyYagTimeMr}. स्थळ: ${DATTA_JAYANTI_2026_INFO.venueMr}.`,
+          sevaSuggestion: `${dattaSaptah.sevaSuggestionMr} ${DATTA_JAYANTI_2026_INFO.prahareWomenMr} | ${DATTA_JAYANTI_2026_INFO.prahareMenMr}.`,
+        });
+      }
+    }
 
     result.push({
       date: dateStr,
@@ -443,10 +473,11 @@ export function generate2026DaysForMonth(monthNumber: number): DayData[] {
       isPournima: raw?.isPournima || false,
       isAmavasya: raw?.isAmavasya || false,
       isGuruPushya: raw?.isGuruPushya || false,
-      isSwamiSpecial: raw?.isSwamiSpecial || false,
+      isSwamiSpecial: Boolean(raw?.isSwamiSpecial || dattaSaptah),
+      isDattaJayantiSaptah: Boolean(dattaSaptah),
       isHoliday: raw?.isHoliday || dayOfWeek === 0,
       moonriseTime: raw?.moonriseTime,
-      festivals: raw?.festivals || [],
+      festivals: mergedFestivals,
       swamiGuidance: raw?.swamiGuidance || dailyGuidance,
     });
   }
@@ -727,13 +758,15 @@ export const GURUPITH_INFO = {
   localKendraEn: 'Shree Swami Samarth Seva Darbar / Seva Kendra, Jaysingpur',
   darbarShortTitle: 'श्री स्वामी समर्थ सेवा दरबार',
   darbarShortTitleEn: 'Swami Samarth Seva Darbar',
-  localKendraAddress: 'दादासाहेब बाबगोंडा पाटील नगर, जयसिंगपूर, ता. शिरोळ, जि. कोल्हापूर, महाराष्ट्र - ४१६१०१',
-  localKendraAddressEn: 'Dadasaheb Babgonda Patil Nagar, Jaysingpur, Taluka: Shirol, District: Kolhapur, Maharashtra – 416101',
+  localKendraAddress: 'LP हायस्कूल शेजारी, जयसिंगपूर, ता. शिरोळ, जि. कोल्हापूर, महाराष्ट्र - ४१६१०१',
+  localKendraAddressEn: 'Near LP High School, Jaysingpur, Tal. Shirol, Dist. Kolhapur, Maharashtra – 416101',
   email: 'swamisamarthjaysingpur@gmail.com',
+  instagramUrl: 'https://www.instagram.com/swamisamarthjaysingpur/',
+  instagramHandle: '@swamisamarthjaysingpur',
   onlineSevaMeetUrl: 'https://meet.google.com/meet/oqb-hkoi-jgy?pli=1',
   contacts: [
-    { name: 'श्री गोवर्धन डबाडे (अण्णा)', nameEn: 'Shri Govardhan Dabade (Anna)', phone: '+91 99604 01550', rawPhone: '+919960401550' },
-    { name: 'केंद्र संपर्क २', nameEn: 'Center Contact 2', phone: '+91 91725 38720', rawPhone: '+919172538720' },
+    { name: 'गोवर्धन दबडे (Anna)', nameEn: 'Govardhan Dabade (Anna)', phone: '+91 99604 01550', rawPhone: '+919960401550' },
+    { name: 'दरबार कार्यालय संपर्क', nameEn: 'Darbar Office Contact', phone: '+91 91725 38720', rawPhone: '+919172538720' },
   ],
   localKendraPhone: '+91 99604 01550 / +91 91725 38720',
   mapShareUrl: 'https://share.google/f18TuAysrg8IiGt7x',
@@ -746,13 +779,15 @@ export const GURUPITH_INFO = {
   headquarters: 'अखिल भारतीय श्री स्वामी समर्थ गुरुपीठ',
   headquartersAddress: 'त्र्यंबकेश्वर, जि. नाशिक, महाराष्ट्र',
   headquartersPhone: '+९१ (०२५९४) २३४२५३',
-  darshanTimings: 'सकाळी ०६:०० ते रात्री ०९:३० (दररोज)',
-  darshanTimingsEn: '06:00 AM to 09:30 PM (Daily)',
+  darshanTimings: 'सकाळी ५:३० ते रात्री ८:३० (दररोज)',
+  darshanTimingsEn: '5:30 AM to 8:30 PM (Daily)',
   aartiTimings: [
-    { name: 'काकड आरती', time: 'सकाळी ०५:३०' },
-    { name: 'दुपारची आरती', time: 'दुपारी १२:००' },
-    { name: 'सायं आरती', time: 'सायंकाळी ०७:००' },
-    { name: 'शेजारती', time: 'रात्री ०९:३०' }
+    { name: 'काकड आरती', nameMr: 'काकड आरती', nameEn: 'Kakad Aarti', time: 'सकाळी ५:३० वा.', timeMr: 'सकाळी ५:३० वा.', timeEn: '5:30 AM' },
+    { name: 'भूपाळी', nameMr: 'भूपाळी', nameEn: 'Bhupali', time: 'सकाळी ८:०० वा.', timeMr: 'सकाळी ८:०० वा.', timeEn: '8:00 AM' },
+    { name: 'नैवेद्य आरती', nameMr: 'नैवेद्य आरती', nameEn: 'Morning Naivedya Aarti', time: 'सकाळी १०:३० वा.', timeMr: 'सकाळी १०:३० वा.', timeEn: '10:30 AM' },
+    { name: 'दुर्गा सप्तशती पाठ', nameMr: 'दुर्गा सप्तशती पाठ', nameEn: 'Durga Saptashati Path', time: 'सायंकाळी ५:०० वा.', timeMr: 'सायंकाळी ५:०० वा.', timeEn: '5:00 PM' },
+    { name: 'नैवेद्य आरती', nameMr: 'नैवेद्य आरती', nameEn: 'Evening Naivedya Aarti', time: 'सायंकाळी ६:३० वा.', timeMr: 'सायंकाळी ६:३० वा.', timeEn: '6:30 PM' },
+    { name: 'चरण सेवा', nameMr: 'चरण सेवा', nameEn: 'Charan Seva', time: 'रात्री ८:१५ वा.', timeMr: 'रात्री ८:१५ वा.', timeEn: '8:15 PM' },
   ],
   mahaPrasadTimings: 'दुपारी १२:०० ते ०२:३० आणि सायं ०७:३० ते ०९:३० (महाप्रसाद)',
   mahaPrasadTimingsEn: '12:00 PM to 02:30 PM & 07:30 PM to 09:30 PM (Daily Mahaprasad)',

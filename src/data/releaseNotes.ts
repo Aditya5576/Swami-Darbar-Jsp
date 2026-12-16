@@ -25,35 +25,29 @@ export const RELEASE_SEEN_STORAGE_KEY = 'swami_seen_release_key_v1';
  * so every republish automatically triggers the post-splash update popup once.
  */
 export const LATEST_RELEASE: AppReleaseNote = {
-  version: '2.4.2',
+  version: '2.6.0',
   dateMr: 'नवीन आवृत्ती',
   dateEn: 'Latest Release',
   summaryMr: 'सेवेकऱ्यांच्या सोयीसाठी खालील नवीन सुविधा व सुधारणा केल्या आहेत:',
   summaryEn: 'Here is what we upgraded and fixed in this update:',
   items: [
     {
+      id: 'datta-jayanti-saptah-2026',
+      kind: 'upgrade',
+      mr: 'डिसेंबर २०२६ दिनदर्शिकेत दि. १६ ते २४ डिसेंबर दरम्यानच्या संपूर्ण ९ दिवसांच्या "श्रीदत्त जयंती अखंड नाम, जप, यज्ञ सप्ताह" उत्सवाचे विशेष हायलाईट, प्रत्येक दिवसाचे याग/हवन वेळापत्रक, दुपारी १२:३९ वा. श्रीदत्त जन्मोत्सव, प्रहरे सेवा वेळा व मूळ पत्रक पहाण्याची सुविधा!',
+      en: 'Highlighted all 9 days of Shree Datta Jayanti Akhand Naam-Jap-Yadnya Saptah (16–24 Dec 2026) on the calendar with per-day Yag/Havan rituals, 12:39 PM Janmotsav timing, Prahare Seva shifts, and an official poster viewer.',
+    },
+    {
+      id: 'stotra-sangrah-library',
+      kind: 'upgrade',
+      mr: 'नित्यसेवा विभागात नवीन "स्तोत्र संग्रह" — स्वामी समर्थ मानस पूजा, हनुमान चालीसा, मारुती स्तोत्र, राम रक्षा, शिव रक्षा, शिवस्तुती, घोरकष्टोद्धरण, सिद्ध मंगल, व्यंकटेश स्तोत्र (मराठी व संस्कृत), विष्णू सहस्रनाम, संकट नाशन गणेश, देवी सूक्त व श्री सूक्त अशी १४ स्तोत्रे ऑफलाईन वाचनासह!',
+      en: 'New "Stotra Sangrah" tab in Seva with all 14 sacred Stotras available 100% offline with deity filter chips, search, font sizing, reading themes, and temple bell.',
+    },
+    {
       id: 'storage-and-reliability',
       kind: 'fix',
       mr: 'ब्राऊझर स्टोरेज बंद असल्यासही कॅलेंडर व नोंदी सुरक्षित चालतात; नोंद सेव्ह न झाल्यास मजकूर जतन राहतो.',
       en: 'Protected calendar notes and language state when browser storage is restricted, preserving typed notes on save failure.',
-    },
-    {
-      id: 'reminder-and-download-hardening',
-      kind: 'upgrade',
-      mr: 'बॅकग्राउंड स्मरणपत्र नोंदणीची अचूक पडताळणी व सुरक्षित स्ट्रीमिंग फोटो डाऊनलोड सुविधा.',
-      en: 'Verified background reminder scheduling feedback and upgraded Darshan photo downloads to bounded streaming.',
-    },
-    {
-      id: 'mobile-text-wrap-fix',
-      kind: 'fix',
-      mr: 'सर्व मोबाईल स्क्रीनवर शीर्षके, बटणे, वेळा व बॅजेस आता एकाच ओळीत नीटनेटके दिसतात.',
-      en: 'Crisp single-line alignment for headers, buttons, timings, and badges across all mobile screens.',
-    },
-    {
-      id: 'darshan-gallery',
-      kind: 'upgrade',
-      mr: 'दर्शन गॅलरीमध्ये स्लाईडशो, पूर्ण स्क्रीन झूम व एक-टॅप फोटो डाऊनलोड सुविधा.',
-      en: 'Darshan Gallery with swipeable slideshow, fullscreen viewer, and 1-tap Sevak photo download.',
     },
   ],
 };

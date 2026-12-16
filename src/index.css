@@ -10,14 +10,37 @@
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   html, body {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
     font-family: 'Poppins', 'Baloo 2', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    overscroll-behavior: none;
+    overflow: hidden;
+    overflow-x: clip;
+  }
+
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  /* Dedicated hardware-accelerated scroll canvas between pinned Header and BottomNav */
+  .app-scroll-container {
+    -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     overflow-x: clip;
+    scroll-behavior: smooth;
   }
 
   /* Eliminate 300ms double-tap delay on iOS Safari & Android WebViews */
@@ -50,3 +73,119 @@
 .scrollbar-none::-webkit-scrollbar {
   display: none;
 }
+
+/* GPU-composited (transform + opacity only) navigation transitions <= 200ms */
+@keyframes navEnterFromRight {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes navEnterFromLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes navEnterFade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes monthSlideNext {
+  from {
+    opacity: 0.25;
+    transform: translate3d(16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes monthSlidePrev {
+  from {
+    opacity: 0.25;
+    transform: translate3d(-16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes shimmerSlide {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+/* Use animation-fill-mode: backwards (NOT both) and avoid permanent will-change: transform
+   so no lingering CSS transform containing block breaks position: sticky / iOS compositing after entry. */
+.nav-transition-forward {
+  animation: navEnterFromRight 185ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.nav-transition-backward {
+  animation: navEnterFromLeft 185ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.nav-transition-fade {
+  animation: navEnterFade 165ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.month-slide-next {
+  animation: monthSlideNext 175ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.month-slide-prev {
+  animation: monthSlidePrev 175ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.skeleton-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: shimmerSlide 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .nav-transition-forward,
+  .nav-transition-backward,
+  .nav-transition-fade,
+  .month-slide-next,
+  .month-slide-prev {
+    animation: none !important;
+  }
+  .skeleton-shimmer::after {
+    animation: none !important;
+  }
+}
+
