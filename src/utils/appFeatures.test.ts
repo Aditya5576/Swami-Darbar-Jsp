@@ -3870,10 +3870,291 @@ describe('M02.02-R2 Final Pre-Restore Recovery Safety Gate', () => {
   });
 });
 
+// ============================================================================
+// 19. MASTER PROMPT 010: TIMEZONE ACCURACY, OFFLINE CACHE FRESHNESS & BACKUP QA
+// ============================================================================
+describe('Master Prompt 010 Consolidated Technical Reliability', () => {
+  it('formats SwamiVideosView UTC midnight publish dates in Asia/Kolkata without shifting back a day', () => {
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const mem = createMemoryStorage();
+    mem.setItem('swami_app_lang', 'en');
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      const enHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(SwamiVideosView))
+      );
+      assert.ok(
+        enHtml.includes('Feb 26, 2026'),
+        'UTC midnight seed video date 2026-02-26T00:00:00Z must render as Feb 26, 2026 (IST) in every timezone'
+      );
 
+      mem.setItem('swami_app_lang', 'mr');
+      const mrHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(SwamiVideosView))
+      );
+      assert.ok(
+        mrHtml.includes('२६ फेब्रुवारी २०२६'),
+        'UTC midnight seed video date 2026-02-26T00:00:00Z must render as २६ फेब्रुवारी २०२६ (IST)'
+      );
+    } finally {
+      (globalThis as Record<string, unknown>).window = origWindow;
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+    }
+  });
 
+  it('refreshes stale caches when online, preserves existing cached entries offline/on failed refresh, and never auto-reloads or deletes vault/unrelated caches', async () => {
+    const origCaches = (globalThis as Record<string, unknown>).caches;
+    const origFetch = globalThis.fetch;
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 
+    const sevaStore = new Map<string, Response>();
+    const calStore = new Map<string, Response>();
+    const unrelatedThumbsStore = new Map<string, Response>([
+      ['https://i.ytimg.com/vi/abc/hqdefault.jpg', new Response('thumb-ok', { status: 200 })],
+    ]);
 
+    const makeCacheHandle = (map: Map<string, Response>) => ({
+      async match(req: string | Request) {
+        const key = typeof req === 'string' ? req : req.url;
+        return map.get(key)?.clone();
+      },
+      async put(req: string | Request, res: Response) {
+        const key = typeof req === 'string' ? req : req.url;
+        map.set(key, res.clone());
+      },
+    });
 
+    const coreUrls = [
+      '/',
+      '/pwa-192x192.png',
+      '/pwa-512x512.png',
+      '/apple-touch-icon.png',
+      '/assets/aistudio/img_2912_1024_edcd846d.jpg',
+      '/audio/swami_samarth_chant.mp3',
+    ];
 
+    try {
+      const mem = createMemoryStorage();
+      mem.setItem('swami_note_2026-12-23', 'Preserved note across cache refresh');
+      (globalThis as Record<string, unknown>).localStorage = mem;
 
+      (globalThis as Record<string, unknown>).caches = {
+        async open(name: string) {
+          if (name === CALENDAR_PRECACHE_CACHE_NAME) return makeCacheHandle(calStore);
+          return makeCacheHandle(sevaStore);
+        },
+        async match(req: string | Request) {
+          const key = typeof req === 'string' ? req : req.url;
+          return (sevaStore.get(key) || calStore.get(key) || unrelatedThumbsStore.get(key))?.clone();
+        },
+      };
+
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        writable: true,
+        value: {
+          onLine: true,
+          serviceWorker: {
+            async getRegistration() {
+              return { active: {} };
+            },
+          },
+          storage: {
+            async persisted() {
+              return true;
+            },
+          },
+        },
+      });
+
+      // 1. Seed stale responses in cache -> prepareOfflineSevaApp must replace with fresh network copy when online
+      for (const u of coreUrls) {
+        sevaStore.set(u, new Response(`stale-${u}`, { status: 200 }));
+      }
+      const reloadSeen: string[] = [];
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (init?.cache === 'reload') reloadSeen.push(url);
+        if (url.includes('ytimg.com') || url.includes('/api/youtube')) {
+          throw new Error('Skip optional channel');
+        }
+        return new Response(`fresh-v2-${url}`, { status: 200 });
+      }) as typeof fetch;
+
+      const freshReport = await prepareOfflineSevaApp();
+      assert.equal(freshReport.status, 'ready');
+      assert.equal(reloadSeen.length, coreUrls.length, 'Every core URL must attempt network refresh with cache: reload');
+      assert.equal(await sevaStore.get('/')?.clone().text(), 'fresh-v2-/');
+      assert.equal(await unrelatedThumbsStore.get('https://i.ytimg.com/vi/abc/hqdefault.jpg')?.clone().text(), 'thumb-ok');
+
+      // 2. Offline / failed network refresh must preserve previously cached assets and never write 503 into Cache Storage
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        writable: true,
+        value: {
+          onLine: false,
+          serviceWorker: {
+            async getRegistration() {
+              return { active: {} };
+            },
+          },
+        },
+      });
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url === '/') {
+          return new Response('server-error', { status: 503 });
+        }
+        throw new Error('Offline');
+      }) as typeof fetch;
+
+      const offlineFallbackReport = await prepareOfflineSevaApp();
+      assert.equal(offlineFallbackReport.status, 'ready', 'Existing cached assets must preserve offline readiness on failed refresh');
+      assert.equal(await sevaStore.get('/')?.clone().text(), 'fresh-v2-/', 'Failed 503 response must NEVER overwrite valid offline cache');
+
+      // 3. Calendar snapshot refresh + offline failed-refresh preservation
+      for (const u of CORE_CALENDAR_PRECACHE_URLS) {
+        calStore.set(u, new Response(`cal-v1-${u}`, { status: 200 }));
+      }
+      const calOfflineReport = await precacheCoreCalendarData();
+      assert.equal(calOfflineReport.status, 'ready');
+      assert.equal(calOfflineReport.refreshedAssetsCount, CORE_CALENDAR_PRECACHE_URLS.length);
+      assert.equal(await calStore.get('/')?.clone().text(), 'cal-v1-/');
+      assert.equal(mem.getItem('swami_note_2026-12-23'), 'Preserved note across cache refresh');
+
+      // 4. Online refresh updates calendar snapshot timestamp & assets cleanly; MessageChannel timeout resolves false (never false-positive)
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        writable: true,
+        value: {
+          onLine: true,
+          serviceWorker: {
+            async getRegistration() {
+              return { active: { postMessage() {} } }; // never replies -> tests honest swNotified=false or MessageChannel handling
+            },
+          },
+        },
+      });
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        return new Response(`cal-v2-${url}`, { status: 200 });
+      }) as typeof fetch;
+
+      const calOnlineReport = await precacheCoreCalendarData();
+      assert.equal(calOnlineReport.status, 'ready');
+      assert.equal(calOnlineReport.swNotified, false, 'Timed-out SW postMessage must report swNotified=false');
+      assert.equal(await calStore.get('/')?.clone().text(), 'cal-v2-/');
+      const snapJson = JSON.parse(await calStore.get(CALENDAR_PRECACHE_SNAPSHOT_URL)!.clone().text());
+      assert.equal(snapJson.version, '2026-core-v1');
+      assert.ok(!Number.isNaN(Date.parse(snapJson.cachedAt)));
+
+      // 5. Verify no automatic page reloads that interrupt Japa, reading, playback, or notes
+      const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main.tsx'), 'utf8');
+      const vaultSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/OfflineVaultModal.tsx'), 'utf8');
+      const swSrc = fs.readFileSync(path.resolve(process.cwd(), 'public/sw-custom.js'), 'utf8');
+      assert.ok(!mainSrc.includes('location.reload'));
+      assert.ok(!vaultSrc.includes('location.reload'));
+      assert.ok(!swSrc.includes('location.reload'));
+    } finally {
+      (globalThis as Record<string, unknown>).caches = origCaches;
+      globalThis.fetch = origFetch;
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      if (origNavigator) {
+        Object.defineProperty(globalThis, 'navigator', origNavigator);
+      }
+    }
+  });
+
+  it('verifies personal backup Marathi Unicode round-trip, zero/reset values, recovery fingerprint gate, unrelated state isolation, and stale-component guard', () => {
+    clearLastPreRestoreSnapshot();
+    const store = createMemoryStorage();
+
+    // Seed synthetic Marathi Unicode & non-backup unrelated keys
+    store.setItem(JAPA_COUNT_KEY, '0');
+    store.setItem(TOTAL_MALAS_KEY, '0');
+    store.setItem(SARAMRUT_STORAGE_KEYS.parayanMode, JSON.stringify('7day'));
+    store.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([]));
+    store.setItem(SARAMRUT_STORAGE_KEYS.bookmark, JSON.stringify(null));
+    store.setItem('swami_stotra_reader_prefs_v1', JSON.stringify({ fontSize: 'md', theme: 'parchment' }));
+    store.setItem('swami_note_2026-12-23', 'श्री दत्त जयंती पारायण संकल्प 🙏 • जयसिंगपूर');
+    store.setItem('swami_daily_notif_settings', JSON.stringify({ enabled: true, time: '06:00' }));
+    store.setItem('swami_offline_seva_prepared_at', '2026-12-16T00:00:00Z');
+    store.setItem('swami_app_lang', 'mr');
+
+    // 1. Marathi Unicode round-trip export & validation
+    const exp = exportPersonalBackup(store);
+    assert.equal(exp.ok, true);
+    if (!exp.ok) return;
+    const parsedExp = parseAndValidateBackupJson(exp.json);
+    assert.equal(parsedExp.ok, true);
+    if (!parsedExp.ok) return;
+    assert.equal(parsedExp.payload.data.notes?.['2026-12-23'], 'श्री दत्त जयंती पारायण संकल्प 🙏 • जयसिंगपूर');
+    assert.equal(parsedExp.payload.data.japa?.currentCount, 0);
+    assert.deepEqual(parsedExp.payload.data.saramrut?.completedAdhyays, []);
+
+    // 2. Spoofed recovery fingerprint must be rejected cleanly with zero writes
+    const incoming = parseAndValidateBackupJson(
+      JSON.stringify({
+        format: BACKUP_FORMAT_ID,
+        version: BACKUP_SCHEMA_VERSION,
+        exportedAt: '2026-12-16T09:00:00.000Z',
+        appVersion: '2.6.0',
+        data: {
+          japa: { currentCount: 21, totalMalas: 5 },
+          notes: { '2026-12-24': 'सांगता प्रसाद सेवा' },
+        },
+      })
+    );
+    assert.equal(incoming.ok, true);
+    if (!incoming.ok) return;
+
+    const spoofedRes = restorePersonalBackup(
+      incoming.payload,
+      {
+        conflictStrategy: 'replace',
+        recoveryConfirmed: true,
+        expectedRecoveryFingerprint: 'forged-fingerprint',
+      },
+      store
+    );
+    assert.equal(spoofedRes.ok, false);
+    if (!spoofedRes.ok) assert.equal(spoofedRes.errorType, 'recovery_stale');
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '0', 'Forged fingerprint must leave explicit zero Japa untouched');
+
+    // 3. Valid recovery snapshot + preserve keeps explicit zero/[]/null while adding new Marathi note, leaving unrelated keys intact
+    const prep = preparePreRestoreRecoverySnapshot(incoming.payload, store);
+    assert.equal(prep.ok, true);
+    if (!prep.ok) return;
+
+    const preserveRes = restorePersonalBackup(
+      incoming.payload,
+      {
+        conflictStrategy: 'preserve',
+        recoveryConfirmed: true,
+        expectedRecoveryFingerprint: prep.fingerprint,
+      },
+      store
+    );
+    assert.equal(preserveRes.ok, true);
+    assert.equal(store.getItem(JAPA_COUNT_KEY), '0');
+    assert.deepEqual(JSON.parse(store.getItem(SARAMRUT_STORAGE_KEYS.completed)!), []);
+    assert.equal(store.getItem('swami_note_2026-12-24'), 'सांगता प्रसाद सेवा');
+    assert.equal(store.getItem('swami_daily_notif_settings'), JSON.stringify({ enabled: true, time: '06:00' }));
+    assert.equal(store.getItem('swami_offline_seva_prepared_at'), '2026-12-16T00:00:00Z');
+    assert.equal(store.getItem('swami_app_lang'), 'mr');
+
+    // 4. Verify mounted-component stale state overwrite guards in App, SaramrutView, and DayDetailsModal
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const saramrutSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SaramrutView.tsx'), 'utf8');
+    const dayModalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/DayDetailsModal.tsx'), 'utf8');
+    assert.ok(appSrc.includes('key={`cal-${storageRevision}`}'));
+    assert.ok(appSrc.includes('key={`saramrut-${storageRevision}`}'));
+    assert.ok(appSrc.includes('key={`seva-${storageRevision}`}'));
+    assert.ok(saramrutSrc.includes('window.clearTimeout(saveTimeout)') && saramrutSrc.includes('prevLastReadRef'));
+    assert.ok(dayModalSrc.includes('PERSONAL_DATA_RESTORED_EVENT') && dayModalSrc.includes('setIsSaved(false)'));
+    clearLastPreRestoreSnapshot();
+  });
+});

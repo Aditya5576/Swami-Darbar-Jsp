@@ -7,6 +7,7 @@ import {
   isValidYouTubeVideoId,
 } from '../data/youtubeChannel';
 import { toMarathiDigits } from '../data/saramrut';
+import { getIndiaCivilDateParts } from '../utils/calendarLogic';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { templeSound } from '../utils/audioChime';
@@ -57,9 +58,8 @@ const ENGLISH_MONTHS = [
 function formatPublishDate(isoStr: string, lang: 'mr' | 'en'): string {
   const d = new Date(isoStr);
   if (isNaN(d.getTime())) return '';
-  const day = d.getDate();
-  const month = d.getMonth();
-  const year = d.getFullYear();
+  const { day, month: monthOneBased, year } = getIndiaCivilDateParts(d);
+  const month = monthOneBased - 1;
   if (lang === 'mr') {
     return `${toMarathiDigits(day)} ${MARATHI_MONTHS[month]} ${toMarathiDigits(year)}`;
   }

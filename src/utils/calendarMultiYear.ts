@@ -91,7 +91,7 @@ const SWAMI_GUIDANCE_QUOTES = [
 const multiYearCache = new Map<string, DayData[]>();
 
 export function getDaysInMonth(year: number, monthNumber: number): number {
-  return new Date(year, monthNumber, 0).getDate();
+  return new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
 }
 
 /**
@@ -104,7 +104,7 @@ export function getMultiYearMonthMeta(year: number, monthNumber: number): MonthM
   }
 
   const totalDays = getDaysInMonth(year, monthNumber);
-  const startDayOfWeek = new Date(year, monthNumber - 1, 1).getDay();
+  const startDayOfWeek = new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay();
   const yearInfo = YEAR_METADATA[year] || YEAR_METADATA[2026];
 
   const marathiMonthNames = [
@@ -164,15 +164,15 @@ export function getMultiYearMonthDays(year: number, monthNumber: number): DayDat
   // Synodic lunar month = 29.530588 days
   const LUNAR_CYCLE = 29.530588;
 
+  const refDate = Date.UTC(2025, 0, 29);
+
   for (let d = 1; d <= totalDays; d++) {
-    const dateObj = new Date(year, monthNumber - 1, d);
-    const dayOfWeek = dateObj.getDay();
+    const currentMs = Date.UTC(year, monthNumber - 1, d);
+    const dayOfWeek = new Date(currentMs).getUTCDay();
     const dateStr = `${year}-${String(monthNumber).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
     // Astronomical synodic day calculation
     // Reference date: Jan 29, 2025 (New Moon / Magha Amavasya)
-    const refDate = new Date(2025, 0, 29).getTime();
-    const currentMs = dateObj.getTime();
     const diffDays = (currentMs - refDate) / (1000 * 60 * 60 * 24);
     const lunarPhase = ((diffDays % LUNAR_CYCLE) + LUNAR_CYCLE) % LUNAR_CYCLE;
 

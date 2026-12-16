@@ -615,20 +615,18 @@ export async function prepareOfflineSevaApp(
         coreUrls.map(async url => {
           let verified = false;
           try {
-            const existing = (await cache.match(url)) || (await caches.match(url));
-            if (existing && (existing.ok || existing.type === 'opaque')) {
-              verified = true;
-            } else {
-              const res = await fetch(url, { cache: 'reload' });
-              if (res.ok) {
-                await cache.put(url, res.clone());
-                const confirmMatch = await cache.match(url);
-                verified = Boolean(confirmMatch);
-              }
+            const res = await fetch(url, { cache: 'reload' });
+            if (res && res.ok) {
+              await cache.put(url, res.clone());
+              const confirmMatch = await cache.match(url);
+              verified = Boolean(confirmMatch);
             }
           } catch {
-            const fallbackMatch = await caches.match(url);
-            verified = Boolean(fallbackMatch);
+            // Network refresh failed — fall back safely to existing cached copy
+          }
+          if (!verified) {
+            const existing = (await cache.match(url)) || (await caches.match(url));
+            verified = Boolean(existing && (existing.ok || existing.type === 'opaque'));
           }
 
           if (verified) {
@@ -779,10 +777,22 @@ async function notifyServiceWorkerPrecache(urls: readonly string[]): Promise<boo
 
     return await new Promise<boolean>(resolve => {
       const channel = new MessageChannel();
-      const timer = globalThis.setTimeout(() => resolve(true), 2500);
-      channel.port1.onmessage = ev => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
         globalThis.clearTimeout(timer);
-        resolve(Boolean(ev.data?.ok));
+        channel.port1.onmessage = null;
+        try {
+          channel.port1.close();
+        } catch {
+          // ignore close error
+        }
+        resolve(ok);
+      };
+      const timer = globalThis.setTimeout(() => finish(false), 2500);
+      channel.port1.onmessage = ev => {
+        finish(Boolean(ev.data?.ok));
       };
       try {
         targetWorker.postMessage(
@@ -794,8 +804,7 @@ async function notifyServiceWorkerPrecache(urls: readonly string[]): Promise<boo
           [channel.port2]
         );
       } catch {
-        globalThis.clearTimeout(timer);
-        resolve(false);
+        finish(false);
       }
     });
   } catch {

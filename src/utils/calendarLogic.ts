@@ -39,9 +39,55 @@ export function getMonthMeta(monthNumber: number, year: number = 2026): MonthMet
   return getMultiYearMonthMeta(year, monthNumber);
 }
 
+const INDIA_TZ = 'Asia/Kolkata';
+
 /**
- * Automatically calculates today's date info relative to the real current system date.
- * If the current system year is between 2025 and 2030, it opens that exact year, month, and day!
+ * Extracts Gregorian year, 1-based month, and 1-based day in India Standard Time (Asia/Kolkata),
+ * independent of the user's device or container timezone.
+ */
+export function getIndiaCivilDateParts(date: Date = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: INDIA_TZ,
+      numberingSystem: 'latn',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const parts = formatter.formatToParts(date);
+    const year = Number(parts.find(p => p.type === 'year')?.value);
+    const month = Number(parts.find(p => p.type === 'month')?.value);
+    const day = Number(parts.find(p => p.type === 'day')?.value);
+    if (
+      Number.isInteger(year) &&
+      Number.isInteger(month) &&
+      month >= 1 &&
+      month <= 12 &&
+      Number.isInteger(day) &&
+      day >= 1 &&
+      day <= 31
+    ) {
+      return { year, month, day };
+    }
+  } catch {
+    // Fall back to fixed UTC+05:30 offset if Intl timezone data is unavailable
+  }
+
+  const istShifted = new Date(date.getTime() + 330 * 60_000);
+  return {
+    year: istShifted.getUTCFullYear(),
+    month: istShifted.getUTCMonth() + 1,
+    day: istShifted.getUTCDate(),
+  };
+}
+
+/**
+ * Automatically calculates today's date info in Asia/Kolkata (Indian temple civil date).
+ * If the IST year is between 2025 and 2030, it opens that exact year, month, and day.
  * Otherwise, it safely maps to the nearest valid year.
  */
 export function getTodayDateInfo(overrideDate?: Date): {
@@ -52,13 +98,11 @@ export function getTodayDateInfo(overrideDate?: Date): {
   dayData: DayData;
 } {
   const now = overrideDate || new Date();
-  const sysYear = now.getFullYear();
-  const year = Math.min(Math.max(sysYear, 2025), 2030);
-  const rawMonth = now.getMonth() + 1; // 1-12
-  const monthNumber = Math.min(Math.max(rawMonth, 1), 12);
+  const ist = getIndiaCivilDateParts(now);
+  const year = Math.min(Math.max(ist.year, 2025), 2030);
+  const monthNumber = Math.min(Math.max(ist.month, 1), 12);
   const meta = getMonthMeta(monthNumber, year);
-  const rawDay = now.getDate();
-  const dayOfMonth = Math.min(Math.max(rawDay, 1), meta.totalDays);
+  const dayOfMonth = Math.min(Math.max(ist.day, 1), meta.totalDays);
   const dateStr = `${year}-${String(monthNumber).padStart(2, '0')}-${String(dayOfMonth).padStart(2, '0')}`;
 
   const dayData = getDayByDate(dateStr) || getMonthDays(monthNumber, year)[0];

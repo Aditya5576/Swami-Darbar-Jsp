@@ -1,16 +1,15 @@
 # AI Handover & Change Control
 
-## 1. Current Baseline Status (Verified M02.02-R2)
+## 1. Current Baseline Status (Verified Master Prompt 010 / M02.03)
 - **Release:** `2.6.0` (`src/data/releaseNotes.ts:28`) | **Primary Platform:** Google AI Studio (development, native GitHub sync, publishing; Codex/Antigravity only when explicitly justified & approved)
-- **Workspace Checks (Verified 2026-12-16 post-M02.02-R2, exit codes `0`):**
+- **Workspace Checks (Verified 2026-12-16 post-M02.03, exit codes `0`):**
   - `npm run lint` (`tsc --noEmit`): **PASS** (`0` errors)
-  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`67/67` tests, `18` suites)
-  - `npm run build` (`vite build` v8.3.5 + `PWA v2.0.0 generateSW`): **PASS** (`1714` modules in `1.20s`, `0` warnings, `dist/sw.js` + `dist/manifest.webmanifest` `theme_color: #7c2d12`, `44` precache entries / `4969.68 KiB`, `dist/` `5,281,245 B` / `5.04 MiB`)
+  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`71/71` tests, `19` suites; verified across `Pacific/Auckland`, `UTC`, `America/Los_Angeles`, `Asia/Kolkata`)
+  - `npm run build` (`vite build` v8.3.5 + `PWA v2.0.0 generateSW`): **PASS** (`1714` modules in `1.24s`, `0` warnings, `dist/sw.js` + `dist/manifest.webmanifest` `theme_color: #7c2d12`, `44` precache entries / `4970.42 KiB`, `dist/` `5,282,005 B` / `5.04 MiB`)
 - **GitHub Synchronization History & Pending Gate (Independently Verified):**
-  - `M01.04`: `9e04cb49e9f52c7d62df90e8ad58b80c92f9a130` (`66` changed files synced to `main`, `11` old screenshots removed); owner also created `backup/v2.4.2` & `sync/v2.6.0` branches and holds pre-/post-cleanup ZIPs.
-  - `M02.01`: `2f921041d9122b5ed1c525acd5d562505f6f479f` (remains current GitHub `main` HEAD). **`M02.02` + `M02.02-R1` + `M02.02-R2` GitHub synchronization remains pending owner review.** *(`.git` absent locally: `NO_GIT_REPO`.)*
+  - `M01.04`: `9e04cb49e9f52c7d62df90e8ad58b80c92f9a130`; `M02.01`: `2f921041d9122b5ed1c525acd5d562505f6f479f`; `M02.02–M02.02-R2`: `6f3b0d73c64d17c6808af89a2cbfe96f0b6e634d` (confirmed remote `main` HEAD). **Master Prompt 010 (`M02.03`) GitHub synchronization remains pending owner review.** *(`.git` absent locally: `NO_GIT_REPO`.)*
 - **Flagged File (`src/components/StotraSangrahView.tsx`):** Verified unchanged (`801` lines, SHA-256 `67f9bc779df51edad95340f81b7649b5f701234c3b3c36c4d3a15d1c69a44398`); prior pre-M00.02 session edit origin remains **UNVERIFIED**.
-- **M02.02–M02.02-R2 Status (2026-12-16):** **COMPLETE (Pending Owner Review & Sync).** Added device-local bilingual JSON backup/restore (`personalBackup.ts`, `PersonalBackupCard.tsx` in `OfflineVaultModal`, live state refresh in `App.tsx` & `DayDetailsModal.tsx`), resolved all M02.02-R1 safety gaps (`5 MiB` parity, self-validated export, `0`/null/`[]` & cross-mode Parayan `preserve` fixes, TOCTOU conflict re-check), and completed M02.02-R2 mandatory pre-restore recovery download + explicit save confirmation gate (`recovery_required`/`recovery_stale`, snapshot regeneration on change, snapshot retained across download initiation, skipped for genuinely empty personal storage), alongside `public/test_crop.jpg` archiving, IDB vault hardening, and dynamic `getAnnualEkadashiCount(year)`.
+- **M02.03 / Master Prompt 010 Status (2026-12-16):** **COMPLETE (Pending Owner Review & Sync).** Verified sync hygiene (`NO_GIT_REPO`, `.gitignore`, `.env.example`, `.aistudio/private-archive/`), anchored calendar current-day & video publish dates to `Asia/Kolkata` (`getIndiaCivilDateParts`) and fixed multi-year DST civil date math (`calendarMultiYear.ts`), fixed online stale-cache refresh with offline fallback (`prepareOfflineSevaApp`, `notifyServiceWorkerPrecache`, `server.ts` `no-cache` for `registerSW.js` & `manifest.webmanifest`), and verified M02.02-R2 backup safety with synthetic Marathi/fingerprint/isolation regression tests.
 - **Unverified Outside This Container (`UNVERIFIED`):**
   - Headless/desktop browser runtime (live `/api/*` scrapes, interactive SW updates, Cache Storage, file upload/download dialogs).
   - Real-device iOS Safari standalone PWA & Android Chrome runtime behavior (Safari ITP/storage eviction, `blob:` playback).

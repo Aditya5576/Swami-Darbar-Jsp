@@ -85,8 +85,8 @@ test('translations dictionary contains all required keys for both mr and en', as
 });
 
 test('getTodayDateInfo correctly identifies date and returns valid 2026 DayData', () => {
-  // Test with specific known date in 2026: October 29, 2026
-  const testDate = new Date(2026, 9, 29); // month index 9 is October
+  // Test with specific known date in 2026: October 29, 2026 (IST)
+  const testDate = new Date('2026-10-29T00:00:00+05:30');
   const todayInfo = getTodayDateInfo(testDate);
   assert.equal(todayInfo.dateStr, '2026-10-29');
   assert.equal(todayInfo.monthNumber, 10);
@@ -128,5 +128,51 @@ test('Non-2026 years are explicitly flagged as estimated and 2027 samvatsar spel
   assert.ok(mrEstNotif.title.includes('अंदाजित'), 'Marathi notification for estimated year must label estimate');
   const enEstNotif = buildTodayNotificationMessage(jan2027, 'en');
   assert.ok(enEstNotif.title.includes('Estimated'), 'English notification for estimated year must label estimate');
+});
+
+test('Asia/Kolkata timezone anchoring handles IST midnight, UTC boundaries, month/year transitions, and DST transitions without date drift', async () => {
+  const { getIndiaCivilDateParts } = await import('./calendarLogic');
+  const { getMultiYearMonthDays, getMultiYearMonthMeta } = await import('./calendarMultiYear');
+
+  // 1. Just before IST midnight vs exact IST midnight (while UTC and US/PST are still previous day)
+  const beforeIstMidnight = new Date('2026-12-16T18:29:59.999Z'); // 23:59:59.999 IST Dec 16
+  assert.deepEqual(getIndiaCivilDateParts(beforeIstMidnight), { year: 2026, month: 12, day: 16 });
+  assert.equal(getTodayDateInfo(beforeIstMidnight).dateStr, '2026-12-16');
+
+  const atIstMidnight = new Date('2026-12-16T18:30:00.000Z'); // 00:00:00.000 IST Dec 17
+  assert.deepEqual(getIndiaCivilDateParts(atIstMidnight), { year: 2026, month: 12, day: 17 });
+  const infoDec17 = getTodayDateInfo(atIstMidnight);
+  assert.equal(infoDec17.dateStr, '2026-12-17');
+  assert.equal(infoDec17.dayData.date, '2026-12-17');
+  assert.equal(infoDec17.dayData.isDattaJayantiSaptah, true);
+
+  // 2. UTC midnight (05:30 IST same day) and late-night IST (18:00 UTC)
+  assert.equal(getTodayDateInfo(new Date('2026-02-26T00:00:00.000Z')).dateStr, '2026-02-26');
+  assert.equal(getTodayDateInfo(new Date('2026-03-19T18:30:00.000Z')).dateStr, '2026-03-20');
+  assert.equal(getTodayDateInfo(new Date('2026-03-19T18:30:00.000Z')).dayData.festivals[0]?.id, 'swami-prakat-din');
+
+  // 3. Month-end and Year-end IST transitions (18:30Z on Dec 31 = Jan 1 IST next year)
+  assert.equal(getTodayDateInfo(new Date('2026-11-30T18:29:59.000Z')).dateStr, '2026-11-30');
+  assert.equal(getTodayDateInfo(new Date('2026-11-30T18:30:00.000Z')).dateStr, '2026-12-01');
+  const nyInfo = getTodayDateInfo(new Date('2026-12-31T18:30:00.000Z'));
+  assert.equal(nyInfo.year, 2027);
+  assert.equal(nyInfo.monthNumber, 1);
+  assert.equal(nyInfo.dayOfMonth, 1);
+  assert.equal(nyInfo.dateStr, '2027-01-01');
+
+  // 4. Multi-year civil calendar calculations match exact UTC/IST ordinal days across DST months (Mar & Nov)
+  for (const [year, month] of [[2025, 3], [2025, 11], [2027, 3], [2027, 11]] as const) {
+    const meta = getMultiYearMonthMeta(year, month);
+    const days = getMultiYearMonthDays(year, month);
+    assert.equal(meta.startDayOfWeek, new Date(Date.UTC(year, month - 1, 1)).getUTCDay());
+    assert.equal(days.length, meta.totalDays);
+    for (let i = 0; i < days.length; i++) {
+      assert.equal(
+        days[i].dayOfWeek,
+        new Date(Date.UTC(year, month - 1, i + 1)).getUTCDay(),
+        `Weekday drift detected at ${year}-${month}-${i + 1}`
+      );
+    }
+  }
 });
 

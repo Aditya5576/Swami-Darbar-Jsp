@@ -704,7 +704,13 @@ export class ErrorOverlay extends HTMLElement {}
       express.static(distDir, {
         maxAge: '7d',
         setHeaders(res, filePath) {
-          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('sw-custom.js')) {
+          if (
+            filePath.endsWith('index.html') ||
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('sw-custom.js') ||
+            filePath.endsWith('registerSW.js') ||
+            filePath.endsWith('manifest.webmanifest')
+          ) {
             res.setHeader('Cache-Control', 'no-cache');
           }
         },
