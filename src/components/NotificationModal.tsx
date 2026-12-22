@@ -13,6 +13,7 @@ import {
   type NotificationCapabilities,
   getNotificationCapabilities,
   getCustomTimerState,
+  claimExpiredCustomTimer,
   saveCustomTimerState,
   sendTimerAlertNotification,
   type CustomTimerState,
@@ -87,7 +88,33 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     void getNotificationCapabilities().then(setCapabilities);
   }, [isOpen]);
 
-  // Live countdown ticker for custom timer
+  const bgCountdownRef = React.useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (bgCountdownRef.current !== null) {
+        window.clearInterval(bgCountdownRef.current);
+        bgCountdownRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleGlobalTimerDone = () => {
+      setTimerState(null);
+      setRemainingSeconds(0);
+      setTimerSuccessMsg(
+        language === 'mr'
+          ? '॥ श्री स्वामी समर्थ ॥ टायमर वेळ पूर्ण झाली आहे!'
+          : '॥ Shree Swami Samarth ॥ Timer completed!'
+      );
+    };
+    window.addEventListener('swami-custom-timer-completed', handleGlobalTimerDone);
+    return () => window.removeEventListener('swami-custom-timer-completed', handleGlobalTimerDone);
+  }, [language]);
+
+  // Live countdown ticker for custom timer (atomic claim prevents double-firing with global scheduler)
   useEffect(() => {
     if (!timerState || !timerState.active) {
       setRemainingSeconds(0);
@@ -100,10 +127,12 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
       setRemainingSeconds(secs);
 
       if (secs <= 0) {
-        const purposeLabel = getPurposeLabel(timerState.purpose);
-        sendTimerAlertNotification(purposeLabel, language, timerState.soundEnabled);
-        saveCustomTimerState(null);
+        const claimed = claimExpiredCustomTimer();
         setTimerState(null);
+        if (claimed) {
+          const purposeLabel = getPurposeLabel(claimed.purpose);
+          void sendTimerAlertNotification(purposeLabel, language, claimed.soundEnabled);
+        }
         setTimerSuccessMsg(
           language === 'mr'
             ? '॥ श्री स्वामी समर्थ ॥ टायमर वेळ पूर्ण झाली आहे!'
@@ -290,11 +319,16 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     }
 
     setBgTestCountdown(5);
-
-    const timer = setInterval(() => {
+    if (bgCountdownRef.current !== null) {
+      window.clearInterval(bgCountdownRef.current);
+    }
+    bgCountdownRef.current = window.setInterval(() => {
       setBgTestCountdown((prev) => {
         if (prev === null || prev <= 1) {
-          clearInterval(timer);
+          if (bgCountdownRef.current !== null) {
+            window.clearInterval(bgCountdownRef.current);
+            bgCountdownRef.current = null;
+          }
           return null;
         }
         return prev - 1;
@@ -545,11 +579,18 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                       : 'Browser Reminders (Best-Effort by Device)'}
                   </span>
                 </div>
-                <p className="text-[11px] text-amber-900 leading-relaxed">
-                  {language === 'mr'
-                    ? 'वेब अ‍ॅप स्मरणपत्रे अ‍ॅप सुरू असताना ठरलेल्या वेळी खात्रीने चालतात. अ‍ॅप बंद असतानाची सूचना ब्राऊझर व फोनच्या बॅटरी नियमांवर (Best-Effort) अवलंबून असते. बंद केल्यास कोणतीही बॅकग्राउंड सूचना येणार नाही.'
-                    : 'Web reminders fire reliably while the app is open. Background delivery when closed is best-effort and depends on your browser and OS battery policy. Turning reminders off stops all background alerts.'}
-                </p>
+                <div className="space-y-1 text-[11px] text-amber-900 leading-relaxed">
+                  <p>
+                    {language === 'mr'
+                      ? 'अ‍ॅप सुरू असताना (ऑफलाईनही) दैनिक स्मरणपत्र व टायमर खात्रीने चालतात. अ‍ॅप लहान किंवा बंद केल्यावर काही क्षणांत (५ से. चाचणीसारखे) सूचना येऊ शकते.'
+                      : 'While the app is open (even offline), Daily Alerts and Reminder Timers run reliably. Briefly minimized alerts (like the 5s test) may also arrive.'}
+                  </p>
+                  <p className="font-semibold text-amber-950">
+                    {language === 'mr'
+                      ? 'मर्यादा: बॅकएंड पुश सर्व्हरशिवाय पूर्णपणे बंद असलेल्या अ‍ॅपसाठी ठराविक वेळेचा अलार्म ब्राऊझर/OS हमी देत नाही. पुन्हा अ‍ॅप उघडताच चुकलेली आजची सूचना व पूर्ण झालेला टायमर लगेच दाखवला जाईल.'
+                      : 'Limit: Without a backend push server, browsers/OS do not guarantee exact-time alerts when the app is fully closed. Any missed daily alert or finished timer fires immediately when you reopen the app.'}
+                  </p>
+                </div>
 
                 {capabilities && (
                   <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-bold pt-0.5">
@@ -712,7 +753,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                   <span className="truncate">
                     {bgTestCountdown !== null
                       ? language === 'mr'
-                        ? `अॅप बंद करा (${bgTestCountdown}s)...`
+                        ? `अ‍ॅप बंद करा (${bgTestCountdown}s)...`
                         : `Close App (${bgTestCountdown}s)...`
                       : language === 'mr'
                       ? '५ से. बॅकग्राउंड चाचणी'
@@ -741,7 +782,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                     <Info className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     <span className="truncate">
                       {language === 'mr'
-                        ? 'अॅप बंद असताना सूचना न आल्यास?'
+                        ? 'अ‍ॅप बंद असताना सूचना न आल्यास?'
                         : 'Closed-app notification tips'}
                     </span>
                   </span>
@@ -762,7 +803,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                     <ol className="list-decimal pl-4 space-y-1">
                       <li>
                         {language === 'mr'
-                          ? 'अॅप "Install" (मोबाईल होम स्क्रीनवर स्थापित) करा.'
+                          ? 'अ‍ॅप "Install" (मोबाईल होम स्क्रीनवर स्थापित) करा.'
                           : 'Install the app on your mobile home screen (PWA).'}
                       </li>
                       <li>
@@ -772,8 +813,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                       </li>
                       <li>
                         {language === 'mr'
-                          ? 'रील वरील "पुढील ७ दिवसांचे दैनिक अलार्म शेड्यूल करा" बटण दाबा.'
-                          : 'Tap "Schedule Next 7 Days Daily Alarms" button above.'}
+                          ? 'वरील "७ दिवसांचे स्मरणपत्र सेव्ह करा" बटण दाबा.'
+                          : 'Tap "Save & Sync 7-Day Reminders" above.'}
                       </li>
                     </ol>
                   </div>

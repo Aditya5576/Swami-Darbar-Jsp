@@ -35,6 +35,10 @@ import {
   buildTodayNotificationMessage,
   scheduleFutureDailyAlarms,
   testBackgroundNotification,
+  parseTimeHHMM,
+  getCustomTimerState,
+  claimExpiredCustomTimer,
+  saveCustomTimerState,
 } from './notificationService';
 import {
   getDayNoteKey,
@@ -44,12 +48,24 @@ import {
   getDayNoteErrorMessage,
 } from './dayNotesStorage';
 import { streamBoundedImageDownload } from '../../server';
+import { createBackNavigationController } from './navigationStack';
 import {
   STOTRA_INDEX,
   STOTRA_CATEGORIES,
   filterStotras,
 } from '../data/stotraIndex';
 import { STOTRA_CORPUS, getStotraContent } from '../data/stotraCorpus';
+import { DARBAR_AARTI_DOCUMENTS } from '../data/darbarAartiData';
+import { DARBAR_CHARAN_SEVA_DOCUMENT } from '../data/darbarCharanSevaData';
+import {
+  MANTRA_VIBHAG_ITEMS,
+  TOTAL_MANTRA_VIBHAG_HEADINGS,
+} from '../data/darbarMantraVibhagData';
+import {
+  KENDRA_SOCIAL_SERVICES,
+  OFFICIAL_DARBAR_INSTAGRAM_HANDLE,
+  OFFICIAL_DARBAR_INSTAGRAM_URL,
+} from '../data/kendraSocialServicesData';
 import {
   DEFAULT_STOTRA_READER_PREFS,
   loadStotraReaderPrefs,
@@ -72,12 +88,18 @@ import {
 } from './offlineMediaStore';
 import {
   JAPA_COUNT_KEY,
+  JAPA_FEEDBACK_PREFS_KEY,
   TOTAL_MALAS_KEY,
+  computeJapaIncrement,
+  computeJapaUndo,
+  loadJapaFeedbackPrefs,
   loadJapaProgress,
   saveJapaCount,
+  saveJapaFeedbackPrefs,
   saveJapaProgress,
   saveTotalMalas,
 } from './japaStorage';
+import { RudrakshaJapaMala } from '../components/RudrakshaJapaMala';
 import {
   SARAMRUT_STORAGE_KEYS,
   loadSaramrutBookmark,
@@ -115,7 +137,40 @@ import { SaramrutView } from '../components/SaramrutView';
 import { NityaSevaView } from '../components/NityaSevaView';
 import { SwamiVideosView } from '../components/SwamiVideosView';
 import { MuhuratAndSevaMargView } from '../components/MuhuratAndSevaMargView';
+import { DonationView } from '../components/kendra/DonationView';
+import { KrupasindhuAbhyasikaView } from '../components/kendra/KrupasindhuAbhyasikaView';
 import { TempleGalleryView } from '../components/TempleGalleryView';
+import {
+  ABHYASIKA_INFO,
+  DARBAR_ACK_CONSTANTS,
+  DARBAR_OFFICIAL_UPI_ID,
+  DARBAR_OFFICIAL_UPI_PAYLOAD,
+  DARBAR_QR_PLAIN_ASSET_PATH,
+  DONATION_OFFICIAL_CONFIG,
+  canRunDonationWorkflow,
+  isOfficialDonationEnabled,
+} from '../data/kendraData';
+import {
+  amountToEnglishWords,
+  amountToMarathiWords,
+  formatIndianCurrency,
+  formatIstTimestamp,
+  generateLocalAcknowledgementId,
+} from './currencyWords';
+import {
+  describeOcrRejectionReason,
+  detectTransactionFailureStatus,
+  evaluateMarathiSafetyPass,
+  parseDonationOcrText,
+  reconcileDonationOcrPasses,
+  sanitizeUntrustedText,
+  validateDonationImageMeta,
+  validateDonorSubmission,
+} from './donationOcrParser';
+import {
+  classifyScreenshotThemeFromLumaSamples,
+  hasRupeeDoubleBarSignature,
+} from './donationOcrEngine';
 import { DayDetailsModal } from '../components/DayDetailsModal';
 import { SearchModal } from '../components/SearchModal';
 import { NotificationModal } from '../components/NotificationModal';
@@ -1863,10 +1918,10 @@ describe('Kodex Audit Remediation (CAL-01, REL-01, REM-01, MED-01, DEV-01)', () 
   });
 });
 
-describe('Stotra Sangrah (19 Devotional Stotras & Mantras in Seva)', () => {
-  it('includes all 19 Stotras and Mantras with complete matching Devanagari corpus entries', () => {
-    assert.equal(STOTRA_INDEX.length, 19, 'Expected exactly 19 Stotras in STOTRA_INDEX');
-    assert.equal(Object.keys(STOTRA_CORPUS).length, 19, 'Expected 19 Stotra content entries');
+describe('Stotra Sangrah (25 Devotional Stotras & Hymns in Seva)', () => {
+  it('includes all 25 Stotras and Hymns with complete matching Devanagari corpus entries', () => {
+    assert.equal(STOTRA_INDEX.length, 25, 'Expected exactly 25 Stotras in STOTRA_INDEX');
+    assert.equal(Object.keys(STOTRA_CORPUS).length, 25, 'Expected 25 Stotra content entries');
 
     const corruptedLegacyPattern = /[ŵˑʩũȰʼ]/;
 
@@ -1985,12 +2040,12 @@ describe('Stotra Sangrah (19 Devotional Stotras & Mantras in Seva)', () => {
 
   it('filters Stotras accurately by deity category chips and bilingual search queries', () => {
     assert.equal(STOTRA_CATEGORIES.length, 6);
-    assert.equal(filterStotras(STOTRA_INDEX, 'all', '').length, 19);
-    assert.equal(filterStotras(STOTRA_INDEX, 'swami_datta', '').length, 4);
+    assert.equal(filterStotras(STOTRA_INDEX, 'all', '').length, 25);
+    assert.equal(filterStotras(STOTRA_INDEX, 'swami_datta', '').length, 6);
     assert.equal(filterStotras(STOTRA_INDEX, 'hanuman_ram', '').length, 3);
     assert.equal(filterStotras(STOTRA_INDEX, 'shiv', '').length, 3);
-    assert.equal(filterStotras(STOTRA_INDEX, 'vishnu_venkatesh', '').length, 3);
-    assert.equal(filterStotras(STOTRA_INDEX, 'ganesh_devi', '').length, 6);
+    assert.equal(filterStotras(STOTRA_INDEX, 'vishnu_venkatesh', '').length, 5);
+    assert.equal(filterStotras(STOTRA_INDEX, 'ganesh_devi', '').length, 8);
 
     const venkateshResults = filterStotras(STOTRA_INDEX, 'all', 'व्यंकटेश');
     assert.equal(venkateshResults.length, 2, 'Searching व्यंकटेश should match both Marathi and Sanskrit cards');
@@ -2280,18 +2335,18 @@ describe('Shree Datta Jayanti Saptah 2026 (Dec 16–24, 2026)', () => {
         `DattaJayantiPosterModal (${lang}) must include accessible dialog role`
       );
 
-      const darbarHtml = renderLang(lang, React.createElement(MuhuratAndSevaMargView));
+      const darbarHtml = renderLang(lang, React.createElement(MuhuratAndSevaMargView, { initialTab: 'gurupith' }));
       assert.ok(
         darbarHtml.includes(lang === 'mr' ? 'LP हायस्कूल शेजारी' : 'Near LP High School'),
         `MuhuratAndSevaMargView (${lang}) must display updated LP High School address`
       );
       assert.ok(
-        darbarHtml.includes(lang === 'mr' ? 'गोवर्धन दबडे (Anna)' : 'Govardhan Dabade (Anna)'),
-        `MuhuratAndSevaMargView (${lang}) must display Govardhan Dabade (Anna) contact`
+        darbarHtml.includes(lang === 'mr' ? 'श्री गोवर्धन दाभाडे (अण्णा)' : 'Shri Govardhan Dabhade (Anna)'),
+        `MuhuratAndSevaMargView (${lang}) must display Shri Govardhan Dabhade (Anna) contact`
       );
       assert.ok(
-        darbarHtml.includes(GURUPITH_INFO.instagramUrl),
-        `MuhuratAndSevaMargView (${lang}) must include Instagram link`
+        darbarHtml.includes(OFFICIAL_DARBAR_INSTAGRAM_URL),
+        `MuhuratAndSevaMargView (${lang}) must include official Darbar Instagram link`
       );
       assert.ok(
         darbarHtml.includes(lang === 'mr' ? 'दुर्गा सप्तशती पाठ' : 'Durga Saptashati Path'),
@@ -2566,7 +2621,7 @@ describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
     const appSrc = readProjectFile('src/App.tsx');
     assert.ok(appSrc.includes('prefetchTabChunk'), 'App.tsx must prefetch lazy tabs on intent/idle');
     assert.ok(appSrc.includes('startTransition'), 'App.tsx must wrap tab switches in React startTransition');
-    assert.ok(appSrc.includes('nav-transition-forward') && appSrc.includes('nav-transition-backward'), 'App.tsx must apply directional tab transitions');
+    assert.ok(appSrc.includes('nav-transition-fade'), 'App.tsx must apply subtle fade tab transitions');
   });
 });
 
@@ -2757,11 +2812,15 @@ describe('M02.01 Reliability, Storage Safety & Modal Accessibility', () => {
     }
   });
 
-  it('wires useDialogA11y safely into Darshan modal and Temple Gallery Lightbox without regressions', () => {
+  it('wires useDialogA11y safely into Abhyasika poster lightbox and Temple Gallery Lightbox without regressions', () => {
+    const abhyasikaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/KrupasindhuAbhyasikaView.tsx'), 'utf8');
+    assert.ok(abhyasikaSrc.includes('useDialogA11y'), 'KrupasindhuAbhyasikaView must use useDialogA11y');
+    assert.ok(abhyasikaSrc.includes('ref={dialogRef}') && abhyasikaSrc.includes('ref={closeBtnRef}'));
+    assert.ok(abhyasikaSrc.includes('aria-modal="true"') && abhyasikaSrc.includes('tabIndex={-1}'));
+
     const muhuratSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MuhuratAndSevaMargView.tsx'), 'utf8');
-    assert.ok(muhuratSrc.includes("useDialogA11y"), 'MuhuratAndSevaMargView must use useDialogA11y');
-    assert.ok(muhuratSrc.includes('ref={darshanDialogRef}') && muhuratSrc.includes('ref={darshanCloseBtnRef}'));
-    assert.ok(muhuratSrc.includes('aria-modal="true"') && muhuratSrc.includes('tabIndex={-1}'));
+    const muhuratCode = muhuratSrc.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    assert.ok(!muhuratCode.includes('Direct Murti Darshan') && !muhuratCode.includes('प्रत्यक्ष मूर्ती दर्शन'), 'Direct Murti Darshan must be removed from Kendra only');
 
     const gallerySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TempleGalleryView.tsx'), 'utf8');
     assert.ok(gallerySrc.includes("useDialogA11y"), 'TempleGalleryView must use useDialogA11y');
@@ -4158,3 +4217,1745 @@ describe('Master Prompt 010 Consolidated Technical Reliability', () => {
     clearLastPreRestoreSnapshot();
   });
 });
+
+describe('M04.01 Kendra Redesign, Donation V1 & Krupasindhu Abhyasika', () => {
+  it('parses valid synthetic UPI OCR text, excludes balances/rewards, and never maps beneficiary to donor', () => {
+    const sample = [
+      'Payment Successful',
+      'Paid to Shri Swami Samarth Seva Darbar Trust',
+      '₹ 1,101.00',
+      'Available Balance: ₹45,200.50',
+      'Cashback Earned: ₹25',
+      'Daily Limit: ₹1,00,000',
+      '19 Dec 2026, 10:42 AM',
+      'UPI transaction ID: 635312349876',
+    ].join('\n');
+
+    const res = parseDonationOcrText(sample);
+    assert.equal(res.status, 'ready');
+    if (res.status === 'ready') {
+      assert.equal(res.data.amount, 1101);
+      assert.equal(res.data.upiRef, '635312349876');
+      assert.equal(res.data.paymentDateTime, '19 Dec 2026, 10:42 AM');
+      assert.ok(res.data.beneficiaryName?.includes('Darbar Trust'));
+    }
+
+    // Marathi Devanagari digits OCR text (date & time missing MUST now stay unreadable_essential!)
+    const mrSample = [
+      'यशस्वी व्यवहार',
+      'रक्कम ₹५०१',
+      'शिल्लक ₹१२,३००',
+      'व्यवहार क्रमांक: ९८७६५४३२१०१२',
+    ].join('\n');
+    const mrRes = parseDonationOcrText(mrSample);
+    assert.equal(mrRes.status, 'unreadable_essential');
+    if (mrRes.status === 'unreadable_essential') {
+      assert.equal(mrRes.partial.amount, 501);
+      assert.equal(mrRes.partial.upiRef, '987654321012');
+      assert.ok(mrRes.missingFields.includes('paymentDate'));
+      assert.ok(mrRes.missingFields.includes('paymentTime'));
+    }
+  });
+
+  it('rejects ambiguous amounts, failed/pending transactions, missing essentials, and unsafe images', () => {
+    const ambiguous = parseDonationOcrText([
+      'Transfer complete',
+      '₹500',
+      '₹1,500',
+      'UPI Ref No: 411122223333',
+    ].join('\n'));
+    assert.equal(ambiguous.status, 'ambiguous_amount');
+    if (ambiguous.status === 'ambiguous_amount') {
+      assert.ok(ambiguous.candidates.includes(500) && ambiguous.candidates.includes(1500));
+    }
+
+    for (const statusLine of ['Payment Failed', 'Transaction Pending', 'Processing', 'व्यवहार अयशस्वी', 'पेमेंट प्रलंबित']) {
+      const rejected = parseDonationOcrText(`${statusLine}\n₹501\nUPI Ref: 123456789012`);
+      assert.equal(rejected.status, 'failed_or_pending', `Must reject ${statusLine}`);
+    }
+
+    const missingUtr = parseDonationOcrText('Paid ₹251\nThank you');
+    assert.equal(missingUtr.status, 'unreadable_essential');
+    if (missingUtr.status === 'unreadable_essential') {
+      assert.ok(missingUtr.missingFields.includes('upiRef'));
+    }
+
+    assert.equal(validateDonationImageMeta({ type: 'image/svg+xml', size: 1000 }).valid, false);
+    assert.equal(validateDonationImageMeta({ type: 'image/png', size: 0 }).valid, false);
+    assert.equal(validateDonationImageMeta({ type: 'image/png', size: 11 * 1024 * 1024 }).valid, false);
+    assert.equal(validateDonationImageMeta({ type: 'image/jpeg', size: 50000, width: 100, height: 100 }).valid, false);
+    assert.equal(validateDonationImageMeta({ type: 'image/jpeg', size: 50000, width: 5000, height: 4000 }).valid, false);
+    assert.equal(validateDonationImageMeta({ type: 'image/webp', size: 250000, width: 1080, height: 2400 }).valid, true);
+
+    const sanitized = sanitizeUntrustedText('<script>alert(1)</script><b>आरव कुलकर्णी</b>\u202E');
+    assert.ok(!sanitized.includes('<script>') && !sanitized.includes('\u202E') && sanitized.includes('आरव कुलकर्णी'));
+  });
+
+  it('formats INR currency, Marathi/English amount-in-words, IST timestamps, and non-sequential Ack IDs', () => {
+    assert.equal(formatIndianCurrency(123456), '₹1,23,456');
+    assert.equal(formatIndianCurrency(501.5), '₹501.50');
+    assert.equal(amountToEnglishWords(1001), 'One Thousand One Rupees Only');
+    assert.equal(amountToEnglishWords(101.5), 'One Hundred One Rupees and Fifty Paise Only');
+    assert.equal(amountToMarathiWords(1001), 'एक हजार एक रुपये फक्त');
+    assert.equal(amountToMarathiWords(5111), 'पाच हजार एकशे अकरा रुपये फक्त');
+    assert.ok(formatIstTimestamp(new Date('2026-12-19T18:30:00Z')).includes('IST'));
+
+    const prodId = generateLocalAcknowledgementId(new Date('2026-12-19T10:00:00Z'), false);
+    const testId = generateLocalAcknowledgementId(new Date('2026-12-19T10:00:00Z'), true);
+    assert.ok(/^ACK-\d{8}-[A-Z2-9]{6}$/.test(prodId));
+    assert.ok(/^TEST-ACK-\d{8}-[A-Z2-9]{6}$/.test(testId));
+    assert.ok(!prodId.includes('DRB/'), 'Must never mimic official sequential DRB receipt numbers');
+  });
+
+  it('blocks production donation submission & PDF workflow when official config is disabled and keeps amount read-only', () => {
+    const disabledConfig = Object.freeze({
+      ...DONATION_OFFICIAL_CONFIG,
+      officialQrEnabled: false,
+      officialBeneficiaryName: null,
+    });
+    assert.equal(isOfficialDonationEnabled(disabledConfig), false);
+
+    const prodBlocked = canRunDonationWorkflow({
+      isDevBuild: false,
+      testQrSessionActive: true,
+      config: disabledConfig,
+    });
+    assert.equal(prodBlocked.allowed, false);
+    assert.equal(prodBlocked.mode, 'blocked_production');
+
+    const devNoQr = canRunDonationWorkflow({
+      isDevBuild: true,
+      testQrSessionActive: false,
+      config: disabledConfig,
+    });
+    assert.equal(devNoQr.allowed, false);
+    assert.equal(devNoQr.mode, 'blocked_dev_no_qr');
+
+    const devActive = canRunDonationWorkflow({
+      isDevBuild: true,
+      testQrSessionActive: true,
+      config: disabledConfig,
+    });
+    assert.equal(devActive.allowed, true);
+    assert.equal(devActive.mode, 'dev_test');
+
+    const readyOcr = parseDonationOcrText('Paid ₹501\nUPI Ref: 998877665544\n19 Dec 2026, 10:42 AM');
+    assert.equal(readyOcr.status, 'ready');
+
+    const prodFormCheck = validateDonorSubmission({
+      donorName: 'Synthetic Donor',
+      city: 'Jaysingpur',
+      ocrResult: readyOcr,
+      isDevBuild: false,
+      testQrSessionActive: true,
+      officialConfig: disabledConfig,
+    });
+    assert.equal(prodFormCheck.valid, false);
+    if (!prodFormCheck.valid) {
+      assert.ok(prodFormCheck.errors.includes('workflow_blocked_production'));
+    }
+
+    const devFormMissingFields = validateDonorSubmission({
+      donorName: 'A',
+      city: '',
+      ocrResult: readyOcr,
+      isDevBuild: true,
+      testQrSessionActive: true,
+    });
+    assert.equal(devFormMissingFields.valid, false);
+    if (!devFormMissingFields.valid) {
+      assert.ok(devFormMissingFields.errors.includes('donor_name_required'));
+      assert.ok(devFormMissingFields.errors.includes('city_required'));
+    }
+
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    const donationCode = donationSrc.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    assert.ok(donationCode.includes('import.meta.env.DEV'), 'TEST QR preview must be strictly gated behind import.meta.env.DEV');
+    assert.ok(donationCode.includes('id="ack-amount-ro"') && donationCode.includes('readOnly'), 'Amount input must stay read-only');
+    assert.ok(!donationCode.includes('localStorage') && !donationCode.includes('sessionStorage') && !donationCode.includes('indexedDB'), 'Donation view must never persist screenshots or financial details');
+  });
+
+  it('renders Krupasindhu Abhyasika confirmed details, excludes OCR from precache, and protects portrait/Stotra assets', () => {
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      const abhyasikaHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(KrupasindhuAbhyasikaView))
+      );
+      assert.ok(abhyasikaHtml.includes(ABHYASIKA_INFO.nameMr));
+      assert.ok(abhyasikaHtml.includes(ABHYASIKA_INFO.taglineMr));
+      assert.ok(abhyasikaHtml.includes('tel:+919422045451'));
+      assert.ok(abhyasikaHtml.includes('tel:+919822009806'));
+      assert.ok(abhyasikaHtml.includes('tel:+919921008720'));
+      assert.ok(abhyasikaHtml.includes(ABHYASIKA_INFO.instagramUrl));
+      assert.equal(ABHYASIKA_INFO.facilities.length, 5);
+
+      const donationHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(DonationView))
+      );
+      assert.ok(donationHtml.includes(DARBAR_ACK_CONSTANTS.contacts[0].phone));
+      assert.ok(donationHtml.includes(DARBAR_ACK_CONSTANTS.contacts[1].phone));
+      assert.ok(donationHtml.includes('दाभाडे'));
+
+      const kendraDefaultHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(MuhuratAndSevaMargView))
+      );
+      assert.ok(kendraDefaultHtml.includes('देणगी सेवा'));
+      assert.ok(kendraDefaultHtml.includes('कृपासिंधू अभ्यासिका'));
+      assert.ok(!kendraDefaultHtml.includes('प्रत्यक्ष मूर्ती दर्शन'));
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+
+    // Verify self-hosted OCR & unedited original Swami portrait exist, while Workbox excludes ocr/ & raw uploads
+    const viteCfg = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
+    assert.ok(viteCfg.includes("'**/ocr/**'"), 'Workbox must exclude public/ocr/** from initial precache');
+    assert.ok(viteCfg.includes("'**/assets/aistudio/WhatsApp_Image_*.jpeg'"), 'Workbox must exclude raw WhatsApp photo upload from precache');
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public/ocr/worker.min.js')));
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public/ocr/lang/eng.traineddata.gz')));
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public/ocr/lang/mar.traineddata.gz')));
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public/assets/donation/swami-original-portrait.jpg')));
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public/assets/donation/swami-original-watermark.jpg')));
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'public/assets/donation/swami-template-portrait.jpg')), false);
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'public/assets/donation/swami-template-watermark.jpg')), false);
+    // Original flattened template PNG must NOT sit in public/
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), 'public/assets/aistudio/______________________________Template_26adbcfc.png')), false);
+    const refTemplatePath = path.resolve(process.cwd(), '.aistudio/private-archive/donation-template-ref.png');
+    const refPhotoPath = path.resolve(process.cwd(), '.aistudio/private-archive/swami-original-photo.jpeg');
+    if (fs.existsSync(refTemplatePath)) {
+      assert.ok(fs.statSync(refTemplatePath).size > 0);
+    }
+    if (fs.existsSync(refPhotoPath)) {
+      assert.ok(fs.statSync(refPhotoPath).size > 0);
+    }
+  });
+
+  it('enforces M04.01-R1 UI consistency, no duplicate shortcuts or placeholder poster, dev shim /@vite/env, and responsive desktop widths', () => {
+    const kendraSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MuhuratAndSevaMargView.tsx'), 'utf8');
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    const abhyasikaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/KrupasindhuAbhyasikaView.tsx'), 'utf8');
+    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const headerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Header.tsx'), 'utf8');
+    const navSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/BottomNav.tsx'), 'utf8');
+
+    // No redundant Donation V1 suffix or duplicate typographic poster placeholder
+    assert.ok(!donationSrc.includes('(Donation V1)'));
+    assert.ok(!abhyasikaSrc.includes('PosterTypographicFrame'));
+
+    // 5-block vertical Kendra home: exactly one block each for donation & abhyasika (no redundant top shortcut buttons)
+    assert.equal((kendraSrc.match(/id: 'donation'/g) || []).length, 1);
+    assert.equal((kendraSrc.match(/id: 'abhyasika'/g) || []).length, 1);
+    assert.equal((kendraSrc.match(/openView\(block\.id\)/g) || []).length, 1);
+
+    // Dev server /@vite/client shim must import /@vite/env so __IS_DEV_SERVER__ evaluates true in AI Studio preview
+    assert.ok(serverSrc.includes("import '/@vite/env';"));
+
+    // Aligned responsive desktop widths across App, Header, and BottomNav
+    assert.ok(appSrc.includes('lg:max-w-5xl'));
+    assert.ok(headerSrc.includes('lg:max-w-5xl'));
+    assert.ok(navSrc.includes('md:max-w-2xl'));
+    assert.ok(!navSrc.includes('-top-1 w-10'), 'Active BottomNav indicator must stay clipped inside the bar border');
+  });
+
+  it('enforces M04.01-R2 receipt preview flow, wrapping-safe bilingual controls, and honest absent poster handling', () => {
+    const pdfGenSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationPdfGenerator.ts'), 'utf8');
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    const abhyasikaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/KrupasindhuAbhyasikaView.tsx'), 'utf8');
+    const headerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Header.tsx'), 'utf8');
+    const calSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CalendarView.tsx'), 'utf8');
+
+    // PDF generator exports previewBlob + defensive font clamping
+    assert.ok(pdfGenSrc.includes('previewBlob: Blob'));
+    assert.ok(pdfGenSrc.includes('canvas.toBlob'));
+    assert.ok(pdfGenSrc.includes('maxLabelW'));
+    assert.ok(pdfGenSrc.includes('maxHalfTextW'));
+
+    // DonationView includes accessible preview modal, Download PDF, Preview Again, instructions & clean URL revocation
+    assert.ok(donationSrc.includes('useDialogA11y'));
+    assert.ok(donationSrc.includes('role="dialog"'));
+    assert.ok(donationSrc.includes('Preview Again'));
+    assert.ok(donationSrc.includes('Download PDF'));
+    assert.ok(donationSrc.includes('URL.revokeObjectURL'));
+    assert.ok(donationSrc.includes('How to Donate') || donationSrc.includes('How It Works'));
+    assert.ok(!donationSrc.includes('whitespace-nowrap'), 'Donation controls must wrap cleanly across viewports and languages');
+
+    // Abhyasika explicitly marks missing original poster file without broken img or fake poster
+    assert.equal(ABHYASIKA_INFO.posterAvailable, false);
+    assert.ok(abhyasikaSrc.includes('!ABHYASIKA_INFO.posterAvailable'));
+
+    // Header uses compact title below lg and Calendar avoids double arrow
+    assert.ok(headerSrc.includes('hidden lg:inline'));
+    assert.ok(calSrc.includes("replace('→', '')"));
+  });
+
+  it('enforces M04.01-R3 OCR header/interop fixes, upload error isolation, no private QR server route, and 5-block Kendra home', () => {
+    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const ocrEngineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationOcrEngine.ts'), 'utf8');
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    const kendraSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MuhuratAndSevaMargView.tsx'), 'utf8');
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+
+    // Strict allowlisted OCR language route preventing gzip auto-decompression; zero unauthenticated private QR route
+    assert.ok(serverSrc.includes('ALLOWED_OCR_LANG_FILES'));
+    assert.ok(serverSrc.includes("app.get('/ocr/lang/:file'"));
+    assert.ok(serverSrc.includes("res.setHeader('Content-Type', 'application/octet-stream')"));
+    assert.ok(serverSrc.includes("res.removeHeader('Content-Encoding')"));
+    assert.ok(!serverSrc.includes('dev-private-qr'), 'Must never expose an unauthenticated server route for personal QR');
+
+    // OCR engine handles Vite dev pre-bundled CJS default export, worker errorHandler & timeout
+    assert.ok(ocrEngineSrc.includes('rawModule.default?.createWorker'));
+    assert.ok(ocrEngineSrc.includes('errorHandler'));
+    assert.ok(ocrEngineSrc.includes('OCR_TIMEOUT_MS'));
+
+    // DonationView isolates errors, guards outer viewport, uses hidden file inputs, and offers retry
+    assert.ok(donationSrc.includes('DonationErrorBoundary'));
+    assert.ok(donationSrc.includes('snapOuterViewportSafe'));
+    assert.ok(donationSrc.includes('Try Again'));
+    assert.ok(donationSrc.includes('className="hidden"'));
+
+    // 4-service balanced 2x2 Kendra home with Back to Kendra and reset event (no horizontal tab strip, no muhurat_seva)
+    assert.ok(kendraSrc.includes("initialTab = 'home'"));
+    assert.ok(kendraSrc.includes("id: 'donation'"));
+    assert.ok(kendraSrc.includes("id: 'abhyasika'"));
+    assert.ok(kendraSrc.includes("id: 'gurupith'"));
+    assert.ok(kendraSrc.includes("id: 'gallery'"));
+    assert.ok(!kendraSrc.includes('muhurat_seva'), 'Shubh Muhurat & Seva Marg must be removed from visible Kendra UI');
+    assert.ok(kendraSrc.includes('Back to Kendra'));
+    assert.ok(!kendraSrc.includes('overflow-x-auto'), 'Kendra home must not use horizontally scrolling service tabs');
+    assert.ok(appSrc.includes('swami-kendra-reset-home'));
+    assert.ok(kendraSrc.includes('swami-kendra-reset-home'));
+  });
+});
+
+describe('M04.01-R4 Multi-App UPI OCR, Two-Column Kendra & Seva Grids, and Enhanced Japa Mala', () => {
+  it('parses synthetic BHIM, PhonePe, GPay, and Paytm sent/received layouts with misread ₹ glyphs, RRN, /- suffixes, and Marathi formats', () => {
+    // 1. BHIM light layout where Tesseract misread ₹ as "?" and uses RRN + piped date
+    const bhimMisread = parseDonationOcrText([
+      'Transaction Successful',
+      'Money Sent',
+      '? 501.00',
+      'To: Shree Swami Samarth Darbar',
+      '20 Dec 2026 | 10:42 AM',
+      'RRN: 435678901234',
+      'A/C: XXXXXXXX1234',
+      'Available Balance: ₹ 25,400.00',
+    ].join('\n'));
+    assert.equal(bhimMisread.status, 'ready');
+    if (bhimMisread.status === 'ready') {
+      assert.equal(bhimMisread.data.amount, 501);
+      assert.equal(bhimMisread.data.upiRef, '435678901234');
+      assert.ok(bhimMisread.data.paymentDateTime?.includes('20 Dec 2026'));
+      assert.equal(bhimMisread.data.beneficiaryName, 'Shree Swami Samarth Darbar');
+    }
+
+    // 2. BHIM layout where ₹ glyph was dropped completely below header + trailing /-
+    const bhimDroppedGlyph = parseDonationOcrText([
+      'Money Sent',
+      'To Sample Trust',
+      '1,101.00/-',
+      'UPI Ref No',
+      '512345678901',
+      '20-12-26 09:15 AM',
+    ].join('\n'));
+    assert.equal(bhimDroppedGlyph.status, 'ready');
+    if (bhimDroppedGlyph.status === 'ready') {
+      assert.equal(bhimDroppedGlyph.data.amount, 1101);
+      assert.equal(bhimDroppedGlyph.data.upiRef, '512345678901');
+      assert.equal(bhimDroppedGlyph.data.paymentDate, '20/12/2026');
+      assert.equal(bhimDroppedGlyph.data.paymentTime, '9:15 AM');
+    }
+
+    // 3. PhonePe split line with Rs., cashback & mobile number noise excluded
+    const phonePe = parseDonationOcrText([
+      'Paid Successfully',
+      'Rs. 2,500/-',
+      'Mobile: 9876543210',
+      'Cashback earned ₹50',
+      'UTR',
+      '612345678902',
+      '20 Dec 2026, 06:30 PM',
+    ].join('\n'));
+    assert.equal(phonePe.status, 'ready');
+    if (phonePe.status === 'ready') {
+      assert.equal(phonePe.data.amount, 2500);
+      assert.equal(phonePe.data.upiRef, '612345678902');
+    }
+
+    // 4. Marathi received layout with Devanagari digits and Marathi month name
+    const marathiReceived = parseDonationOcrText([
+      'व्यवहार यशस्वी',
+      'प्राप्त झाले',
+      'रु. ५५१.५०',
+      'व्यवहार क्रमांक: ७१२३४५६७८९०३',
+      '२० डिसेंबर २०२६, सकाळी १०:३०',
+      'शिल्लक रक्कम: ₹१२,३४५.००',
+    ].join('\n'));
+    assert.equal(marathiReceived.status, 'ready');
+    if (marathiReceived.status === 'ready') {
+      assert.equal(marathiReceived.data.amount, 551.5);
+      assert.equal(marathiReceived.data.upiRef, '712345678903');
+      assert.ok(marathiReceived.data.paymentDateTime?.includes('20 डिसेंबर 2026'));
+    }
+
+    // 5. Paytm layout with "Transaction Amount" and Order ID excluded
+    const paytm = parseDonationOcrText([
+      'Paid to Demo Mandir Trust',
+      'Transaction Amount: INR 151.00',
+      'Order ID: 2026122099887766',
+      'UPI Reference No: 812345678904',
+      '20 Dec 2026, 04:10 PM',
+      'Account: 123456789012',
+    ].join('\n'));
+    assert.equal(paytm.status, 'ready');
+    if (paytm.status === 'ready') {
+      assert.equal(paytm.data.amount, 151);
+      assert.equal(paytm.data.upiRef, '812345678904');
+      assert.equal(paytm.data.paymentDate, '20 Dec 2026');
+      assert.equal(paytm.data.paymentTime, '4:10 PM');
+    }
+  });
+
+  it('keeps strict OCR safety rejections for conflicting amounts, failed/pending states, and two-pass engine guards', () => {
+    // Conflicting equal-weight amounts must NEVER auto-pick
+    const conflict = parseDonationOcrText([
+      'Transaction Successful',
+      '₹501.00',
+      '₹1,001.00',
+      'RRN: 912345678905',
+    ].join('\n'));
+    assert.equal(conflict.status, 'ambiguous_amount');
+
+    // Failed / pending payments must be rejected even with visible amount & RRN
+    const failed = parseDonationOcrText([
+      'Transaction Failed',
+      '₹501.00',
+      'RRN: 912345678906',
+    ].join('\n'));
+    assert.equal(failed.status, 'failed_or_pending');
+
+    // Account number alone must NOT be misread as amount
+    const accountOnly = parseDonationOcrText([
+      'Transaction Successful',
+      'Account: 123456789012',
+      'RRN: 912345678907',
+    ].join('\n'));
+    assert.equal(accountOnly.status, 'unreadable_essential');
+    if (accountOnly.status === 'unreadable_essential') {
+      assert.ok(accountOnly.missingFields.includes('amount'));
+    }
+
+    // English-first multi-pass OCR engine never overrides explicit financial rejections and always clears canvases
+    const ocrEngineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationOcrEngine.ts'), 'utf8');
+    assert.ok(ocrEngineSrc.includes('buildPreprocessedCanvas'));
+    assert.ok(ocrEngineSrc.includes('classifyScreenshotTheme'));
+    assert.ok(ocrEngineSrc.includes('hasRupeeDoubleBarSignature'));
+    assert.ok(ocrEngineSrc.includes('tryCropVerifyRupeeAmount'));
+    assert.ok(ocrEngineSrc.includes('reconcileDonationOcrPasses'));
+    assert.ok(ocrEngineSrc.includes("firstParsed.status === 'failed_or_pending'"));
+    assert.ok(ocrEngineSrc.includes('clearCanvas(pass1Canvas)'));
+    assert.ok(ocrEngineSrc.includes('clearCanvas(pass2Canvas)'));
+  });
+
+  it('enforces balanced two-column Kendra & Nitya Seva home grids and Back navigation with reset events', () => {
+    const kendraSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MuhuratAndSevaMargView.tsx'), 'utf8');
+    const sevaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/NityaSevaView.tsx'), 'utf8');
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+
+    // Kendra balanced 2-col grid (M05-R7: featured full-width Donation Seva hero + symmetrical pairs + closing gallery card)
+    assert.ok(kendraSrc.includes('grid grid-cols-2'));
+    assert.ok(kendraSrc.includes('col-span-2') && kendraSrc.includes('featured: true'));
+    assert.ok(!kendraSrc.includes('muhurat_seva'));
+    assert.ok(!kendraSrc.includes('grid-cols-1 md:grid-cols-2 gap-3.5'));
+
+    // Nitya Seva 2-col home grid (exact 6 services, 3 rows), zero horizontal scroll strip, Back to Seva, and reset event
+    assert.ok(sevaSrc.includes("initialTab = 'home'"));
+    assert.ok(sevaSrc.includes('grid grid-cols-2'));
+    assert.ok(!sevaSrc.includes('overflow-x-auto'), 'Nitya Seva home must replace horizontally scrolling tab bar');
+    assert.ok(sevaSrc.includes('Back to Seva'));
+    assert.ok(sevaSrc.includes('swami-nitya-seva-reset-home'));
+    assert.ok(appSrc.includes('swami-nitya-seva-reset-home'));
+    const malaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/RudrakshaJapaMala.tsx'), 'utf8');
+    assert.ok(sevaSrc.includes('touch-manipulation') || malaSrc.includes('touch-manipulation'));
+    assert.ok(sevaSrc.includes('japaCountRef'));
+  });
+
+  it('computes accurate Japa increment and safe undo including accidental 108th chant rollback without corrupting saved malas', () => {
+    // Normal increment 0 -> 1 -> ... -> 107 -> 0 (totalMalas + 1)
+    let count = 0;
+    let malas = 3;
+    let undoable = false;
+    for (let i = 1; i <= 107; i++) {
+      const step = computeJapaIncrement(count, malas);
+      assert.equal(step.japaCount, i);
+      assert.equal(step.totalMalas, 3);
+      assert.equal(step.completedMala, false);
+      assert.equal(step.lastCompletedMalaUndoable, false);
+      count = step.japaCount;
+      malas = step.totalMalas;
+      undoable = step.lastCompletedMalaUndoable;
+    }
+    const complete = computeJapaIncrement(count, malas);
+    assert.equal(complete.japaCount, 0);
+    assert.equal(complete.totalMalas, 4);
+    assert.equal(complete.completedMala, true);
+    assert.equal(complete.lastCompletedMalaUndoable, true);
+
+    // Immediate undo right after accidental 108th chant reverts cleanly to 107 and malas=3
+    const revert108 = computeJapaUndo(complete.japaCount, complete.totalMalas, complete.lastCompletedMalaUndoable);
+    assert.equal(revert108.applied, true);
+    assert.equal(revert108.revertedMala, true);
+    assert.equal(revert108.japaCount, 107);
+    assert.equal(revert108.totalMalas, 3);
+    assert.equal(revert108.lastCompletedMalaUndoable, false);
+
+    // Undoing from 107 goes to 106 without touching malas
+    const undoRegular = computeJapaUndo(107, 3, false);
+    assert.equal(undoRegular.applied, true);
+    assert.equal(undoRegular.revertedMala, false);
+    assert.equal(undoRegular.japaCount, 106);
+    assert.equal(undoRegular.totalMalas, 3);
+
+    // Undoing at count=0 when lastCompletedMalaUndoable=false MUST be a no-op (never corrupts prior malas!)
+    const blockedUndo = computeJapaUndo(0, 3, false);
+    assert.equal(blockedUndo.applied, false);
+    assert.equal(blockedUndo.japaCount, 0);
+    assert.equal(blockedUndo.totalMalas, 3);
+
+    // Double undo after reverting 108th only steps 107 -> 106 (never decrements malas twice)
+    assert.equal(undoable, false);
+    const secondAfterRevert = computeJapaUndo(revert108.japaCount, revert108.totalMalas, revert108.lastCompletedMalaUndoable);
+    assert.equal(secondAfterRevert.japaCount, 106);
+    assert.equal(secondAfterRevert.totalMalas, 3);
+  });
+});
+
+describe('M04.01-R5 Strict 4-Field OCR Consensus, Feathered Receipt Watermark, Compact Footer & Smooth Nav', () => {
+  it('requires all 4 essentials (amount, UTR, date, time), parses split/bulleted dates, and rejects invalid calendar dates', () => {
+    // Valid split-line date & time (synthetic)
+    const splitLine = parseDonationOcrText([
+      'Money Sent',
+      '₹ 1,000.00',
+      'UPI Transaction ID',
+      '400111222333',
+      '19 December 2026',
+      '10:26 PM',
+    ].join('\n'));
+    assert.equal(splitLine.status, 'ready');
+    if (splitLine.status === 'ready') {
+      assert.equal(splitLine.data.amount, 1000);
+      assert.equal(splitLine.data.upiRef, '400111222333');
+      assert.equal(splitLine.data.paymentDate, '19 December 2026');
+      assert.equal(splitLine.data.paymentTime, '10:26 PM');
+    }
+
+    // Missing payment time MUST stay blocked
+    const noTime = parseDonationOcrText([
+      'Transaction Successful',
+      '₹ 501.00',
+      'RRN: 400111222444',
+      '19 December 2026',
+    ].join('\n'));
+    assert.equal(noTime.status, 'unreadable_essential');
+    if (noTime.status === 'unreadable_essential') {
+      assert.deepEqual(noTime.missingFields, ['paymentTime']);
+    }
+    const formBlocked = validateDonorSubmission({
+      donorName: 'Synthetic Devotee',
+      city: 'Jaysingpur',
+      ocrResult: noTime,
+      isDevBuild: true,
+      testQrSessionActive: true,
+    });
+    assert.equal(formBlocked.valid, false);
+    if (!formBlocked.valid) {
+      assert.ok(formBlocked.errors.includes('ocr_not_ready'));
+    }
+
+    // Invalid calendar date (32 December 2026) MUST be rejected
+    const badDate = parseDonationOcrText([
+      'Transaction Successful',
+      '₹ 501.00',
+      'RRN: 400111222555',
+      '32 December 2026, 10:26 PM',
+    ].join('\n'));
+    assert.equal(badDate.status, 'unreadable_essential');
+    if (badDate.status === 'unreadable_essential') {
+      assert.ok(badDate.missingFields.includes('paymentDate'));
+    }
+
+    // Misread ₹ prefix (< 1,000.00) is captured for pixel verification rather than dropped or trusted blindly
+    const misreadLt = parseDonationOcrText([
+      'Transaction Successful',
+      '< 1,000.00',
+      'Transaction ID: 400111222666',
+      '19 December 2026 * 10:26 PM',
+    ].join('\n'));
+    assert.equal(misreadLt.status, 'ready');
+    if (misreadLt.status === 'ready') {
+      assert.equal(misreadLt.data.amount, 1000);
+      assert.equal(misreadLt.amountMeta?.explicitCurrency, false);
+      assert.equal(misreadLt.amountMeta?.needsGlyphVerification, true);
+    }
+  });
+
+  it('flags conflicting multi-pass amounts as amount_conflict and never overrides failed/pending rejections', () => {
+    const passA = parseDonationOcrText([
+      'Transaction Successful',
+      '31,000.00',
+      'UPI Ref: 400111222777',
+      '19 December 2026, 10:26 PM',
+    ].join('\n'));
+    const passB = parseDonationOcrText([
+      'Transaction Successful',
+      '₹ 1,000.00',
+      'UPI Ref: 400111222777',
+      '19 December 2026, 10:26 PM',
+    ].join('\n'));
+    const conflict = reconcileDonationOcrPasses([passA, passB]);
+    assert.equal(conflict.status, 'amount_conflict');
+    if (conflict.status === 'amount_conflict') {
+      assert.ok(conflict.candidates.includes(1000) && conflict.candidates.includes(31000));
+    }
+
+    // Crop-verified resolution ONLY works when no explicit-currency read disagrees
+    const resolved = reconcileDonationOcrPasses([passA], { value: 1000, replacedRawValue: 31000 });
+    assert.equal(resolved.status, 'ready');
+    if (resolved.status === 'ready') {
+      assert.equal(resolved.data.amount, 1000);
+      assert.equal(resolved.amountMeta?.cropVerifiedCurrency, true);
+    }
+
+    // Failed/pending in ANY pass immediately wins
+    const failedPass = parseDonationOcrText('Payment Pending\n₹ 1,000.00\nUTR: 400111222777\n19 Dec 2026, 10:26 PM');
+    assert.equal(reconcileDonationOcrPasses([passB, failedPass]).status, 'failed_or_pending');
+  });
+
+  it('enforces feathered watermark blending, non-obstructive test seal, compact stationary footer, and subtle-fade nav', () => {
+    const pdfSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationPdfGenerator.ts'), 'utf8');
+    assert.ok(pdfSrc.includes('buildFeatheredWatermarkCanvas'));
+    assert.ok(pdfSrc.includes("ctx.globalCompositeOperation = 'multiply'"));
+    assert.ok(!pdfSrc.includes('ctx.rotate(-0.42)'), 'Giant diagonal test overlay must not obstruct receipt rows');
+    assert.ok(pdfSrc.includes('Cannot generate acknowledgement: missing essential payment details.'));
+    assert.ok(pdfSrc.includes('const sealX = 1788;'), 'Test seal must sit in open cream gap clear of diya flame');
+
+    const donationViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(donationViewSrc.includes("ocrResult.status === 'amount_conflict'"));
+    assert.ok(donationViewSrc.includes("'Payment Date'"));
+    assert.ok(donationViewSrc.includes("'Payment Time'"));
+
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSrc.includes("NAV_TRANSITION_CLASS = 'nav-transition-fade'"));
+    assert.ok(!appSrc.includes('nav-transition-forward'), 'Tab transitions must use subtle fade, not horizontal slide');
+    const transitionCloseIdx = appSrc.indexOf('</Suspense>\n          </div>');
+    const footerIdx = appSrc.indexOf('<footer');
+    assert.ok(transitionCloseIdx > 0 && footerIdx > transitionCloseIdx, 'Compact footer must sit outside keyed tab transition wrapper');
+    assert.ok(appSrc.includes('footerJaighosh') && appSrc.includes('Temple Location') && appSrc.includes('Instagram') && appSrc.includes('whatsNewFooterLink'));
+
+    const navSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/BottomNav.tsx'), 'utf8');
+    assert.ok(navSrc.includes('translate3d(') && navSrc.includes('motion-reduce:transition-none'));
+  });
+});
+
+describe('M04.01-R6 Context-Aware OCR Gate, Screenshot Comparison, Japa Bell Removal, 6-Card Nitya Seva & Abhyasika Redesign', () => {
+  it('allows valid receipts with conditional help-footer disclaimers while still rejecting real failed/pending receipts', () => {
+    const validWithHelpFooter = parseDonationOcrText([
+      'Transaction Successful',
+      '₹ 1,000.00',
+      'Paid to Sample Mandir Trust',
+      'UPI Ref . No . : 412345678901',
+      '19 Dec 2026, 08 : 42 PM',
+      'Note: If transaction failed or pending, refund may take 2-5 working days.',
+    ].join('\n'));
+    assert.equal(validWithHelpFooter.status, 'ready');
+    if (validWithHelpFooter.status === 'ready') {
+      assert.equal(validWithHelpFooter.data.amount, 1000);
+      assert.equal(validWithHelpFooter.data.upiRef, '412345678901');
+      assert.equal(validWithHelpFooter.data.paymentDate, '19 Dec 2026');
+      assert.equal(validWithHelpFooter.data.paymentTime, '8:42 PM');
+    }
+
+    const marathiFooter = parseDonationOcrText([
+      'व्यवहार यशस्वी',
+      'रु. ५०१.००',
+      'व्यवहार क्रमांक: ४२३४५६७८९०१२',
+      '२० डिसेंबर २०२६, सकाळी ०९ : १५',
+      'सूचना: व्यवहार अयशस्वी झाल्यास परतावा परत मिळेल किंवा मदत केंद्राशी संपर्क साधा.',
+    ].join('\n'));
+    assert.equal(marathiFooter.status, 'ready');
+
+    const realFailed = parseDonationOcrText([
+      'Transaction Failed',
+      '₹ 501.00',
+      'UPI Ref No: 434567890123',
+      '20 Dec 2026, 09:15 AM',
+    ].join('\n'));
+    assert.equal(realFailed.status, 'failed_or_pending');
+    assert.equal(describeOcrRejectionReason(realFailed), 'status_gate:failed');
+
+    const statusLinePending = parseDonationOcrText([
+      'Status: Pending - please wait for bank confirmation',
+      '₹ 501.00',
+      'UPI Ref No: 434567890124',
+      '20 Dec 2026, 09:15 AM',
+    ].join('\n'));
+    assert.equal(statusLinePending.status, 'failed_or_pending');
+    assert.equal(describeOcrRejectionReason(statusLinePending), 'status_gate:pending');
+
+    // Theme classifier keeps 50/50 split dark/white cards as 'mixed' (un-inverted Pass 1)
+    assert.equal(classifyScreenshotThemeFromLumaSamples([20, 25, 30, 240, 245, 250]), 'mixed');
+    assert.equal(classifyScreenshotThemeFromLumaSamples([15, 20, 25, 30, 40, 240]), 'dark');
+    assert.equal(classifyScreenshotThemeFromLumaSamples([230, 235, 240, 245, 250, 30]), 'light');
+  });
+
+  it('wires side-by-side screenshot comparison, zoom modal, and dev-only diagnostics in DonationView', () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(src.includes('Original Screenshot') && src.includes('मूळ स्क्रीनशॉट'));
+    assert.ok(src.includes('showScreenshotModal') && src.includes('screenshotDialogRef'));
+    assert.ok(src.includes('describeOcrRejectionReason'));
+    assert.ok(src.includes('IS_DEV_BUILD && ocrResult && ocrResult.status !== \'ready\''));
+  });
+
+  it('removes Japa Mala Bell button/sound cleanly (3-control bar) and removes separate Atharvashirsha card from Nitya Seva (6 balanced cards)', () => {
+    const sevaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/NityaSevaView.tsx'), 'utf8');
+    const japaSection = sevaSrc.slice(sevaSrc.indexOf('const handleBeadClick'), sevaSrc.indexOf('const handleUndoBead'));
+    assert.ok(!japaSection.includes('playBell'), 'Japa Mala must not invoke playBell');
+    assert.ok(!japaSection.includes('playCompletionChime'), 'Japa Mala must not invoke playCompletionChime');
+    assert.ok(japaSection.includes('navigator.vibrate'), 'Japa Mala must retain optional vibration');
+
+    assert.ok(sevaSrc.includes('grid grid-cols-3'), 'Japa Mala control bar must use balanced grid-cols-3');
+    assert.ok(!sevaSrc.includes("toggleFeedbackPref('bell')"), 'Japa Mala Bell toggle must be removed');
+    assert.ok(!sevaSrc.includes('VolumeX'), 'Unused VolumeX bell icon must be removed from NityaSevaView');
+    assert.ok(!sevaSrc.includes("id: 'atharvashirsha'"), 'Separate Atharvashirsha card must be removed from Nitya Seva');
+    assert.ok(!sevaSrc.includes('ScrollText'), 'Unused ScrollText icon must be removed from NityaSevaView');
+
+    const japaStorageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/japaStorage.ts'), 'utf8');
+    assert.ok(!japaStorageSrc.includes('bell:'), 'JapaFeedbackPrefs must not include bell');
+  });
+
+  it('renders redesigned Krupasindhu Abhyasika without unfinished poster placeholder text in MR and EN', () => {
+    const abhyasikaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/KrupasindhuAbhyasikaView.tsx'), 'utf8');
+    assert.ok(!abhyasikaSrc.includes('once supplied'), 'Must remove unfinished EN poster placeholder text');
+    assert.ok(!abhyasikaSrc.includes('जोडल्यानंतर येथे'), 'Must remove unfinished MR poster placeholder text');
+    assert.ok(abhyasikaSrc.includes('100% Free') && abhyasikaSrc.includes('१००% मोफत'));
+    assert.ok(abhyasikaSrc.includes('ABHYASIKA_INFO.instagramHandle'));
+
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      for (const lang of ['mr', 'en'] as const) {
+        mem.setItem('swami_app_lang', lang);
+        const html = renderToStaticMarkup(
+          React.createElement(LanguageProvider, null, React.createElement(KrupasindhuAbhyasikaView))
+        );
+        assert.ok(html.includes(ABHYASIKA_INFO.instagramHandle));
+        assert.ok(html.includes('9422045451'));
+        assert.ok(!html.includes('once supplied') && !html.includes('जोडल्यानंतर येथे'));
+      }
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+  });
+});
+
+// ============================================================================
+// 24. M04.01-R7 FAIL-CLOSED MARATHI OCR SAFETY & M04.02 SARAMRUT REDESIGN
+// ============================================================================
+describe('M04.01-R7 Fail-Closed Marathi OCR Safety & M04.02 Saramrut UI Redesign', () => {
+  it('fails closed on empty Marathi safety scans, blocks Marathi failure/refund/ZWJ variants, and allows wrapped conditional help footers', () => {
+    assert.deepEqual(evaluateMarathiSafetyPass(''), { safe: false, reason: 'empty_safety_scan' });
+    assert.deepEqual(evaluateMarathiSafetyPass('   \n\t  '), { safe: false, reason: 'empty_safety_scan' });
+
+    for (const phrase of [
+      'व्यवहार अयशस्वी',
+      'रक्कम परत केली',
+      'रक्\u200Dकम परत केली', // ZWJ artifact emitted by Tesseract Devanagari LSTM
+      'पेमेंट स्थगित',
+      'व्यवहार अपूर्ण',
+      'पेमेंट कॅन्सल',
+    ]) {
+      const res = evaluateMarathiSafetyPass(phrase);
+      assert.equal(res.safe, false, `Must block Marathi status phrase: ${phrase}`);
+      if (!res.safe) {
+        assert.equal(res.reason, 'failed_or_pending');
+      }
+    }
+
+    // Valid receipt with a 2-line wrapped conditional help-footer disclaimer stays safe
+    const wrappedOk = evaluateMarathiSafetyPass([
+      'Transaction Successful',
+      '₹ 1,000.00',
+      'UPI Ref No: 412345678903',
+      'Note: If transaction failed or pending,',
+      'refund may take 2-5 working days.',
+    ].join('\n'));
+    assert.deepEqual(wrappedOk, { safe: true });
+
+    // Explicit failure header is ALWAYS rejected even next to footer text
+    const headerWithFooter = detectTransactionFailureStatus([
+      'Note: For help contact bank support.',
+      'Transaction Failed',
+      'refund may take 2-5 working days.',
+    ]);
+    assert.equal(headerWithFooter, 'failed');
+
+    // Misread X prefix before amount stays unverified (requires pixel geometry proof)
+    const xPrefix = parseDonationOcrText([
+      'Transaction Successful',
+      'X 1,000.00',
+      'UPI Ref No: 412345678904',
+      '19 Dec 2026, 08:42 PM',
+    ].join('\n'));
+    assert.equal(xPrefix.status, 'ready');
+    if (xPrefix.status === 'ready') {
+      assert.equal(xPrefix.data.amount, 1000);
+      assert.equal(xPrefix.amountMeta?.explicitCurrency, false);
+      assert.equal(xPrefix.amountMeta?.needsGlyphVerification, true);
+    }
+
+    // Percent-garbled OCR noise ("0%:24") must never parse as a valid 24h payment time
+    const pctNoise = parseDonationOcrText([
+      'Transaction Successful',
+      '₹ 501.00',
+      'UPI Ref No: 412345678905',
+      '20 Dec 2026, TABI 0%:24',
+    ].join('\n'));
+    assert.equal(pctNoise.status, 'unreadable_essential');
+    if (pctNoise.status === 'unreadable_essential') {
+      assert.ok(pctNoise.missingFields.includes('paymentTime'));
+    }
+  });
+
+  it('never silently overrides conflicting explicit-currency or unrelated unverified amounts during crop verification', () => {
+    const explicitPass = parseDonationOcrText([
+      'Transaction Successful',
+      '₹ 2,000.00',
+      'UPI Ref No: 412345678906',
+      '19 Dec 2026, 08:42 PM',
+    ].join('\n'));
+    const conflictExplicit = reconcileDonationOcrPasses([explicitPass], { value: 1000, replacedRawValue: 2000 });
+    assert.equal(conflictExplicit.status, 'amount_conflict');
+
+    const unverifiedPass = parseDonationOcrText([
+      'Transaction Successful',
+      '31,000.00',
+      'UPI Ref No: 412345678907',
+      '19 Dec 2026, 08:42 PM',
+    ].join('\n'));
+    const conflictWrongRaw = reconcileDonationOcrPasses([unverifiedPass], { value: 1000, replacedRawValue: 500 });
+    assert.equal(conflictWrongRaw.status, 'amount_conflict');
+
+    const matchedRaw = reconcileDonationOcrPasses([unverifiedPass], { value: 1000, replacedRawValue: 31000 });
+    assert.equal(matchedRaw.status, 'ready');
+    if (matchedRaw.status === 'ready') {
+      assert.equal(matchedRaw.data.amount, 1000);
+      assert.equal(matchedRaw.amountMeta?.cropVerifiedCurrency, true);
+    }
+  });
+
+  it('verifies the ₹ double-horizontal-bar pixel geometry signature and rejects digit-3 silhouettes', () => {
+    const w = 20;
+    const h = 28;
+    const fillWhite = () => {
+      const buf = new Uint8ClampedArray(w * h * 4);
+      buf.fill(255);
+      return buf;
+    };
+    const setInk = (buf: Uint8ClampedArray, x: number, y: number) => {
+      const idx = (y * w + x) * 4;
+      buf[idx] = 0;
+      buf[idx + 1] = 0;
+      buf[idx + 2] = 0;
+      buf[idx + 3] = 255;
+    };
+
+    // Synthetic ₹: two full horizontal bars in upper half + diagonal tail bottom-right, open bottom-left
+    const rupee = fillWhite();
+    for (let x = 1; x <= 18; x++) {
+      setInk(rupee, x, 2);
+      setInk(rupee, x, 3);
+      setInk(rupee, x, 8);
+      setInk(rupee, x, 9);
+    }
+    for (let y = 10; y < 26; y++) {
+      const x = Math.min(18, Math.round(4 + ((y - 10) / 16) * 12));
+      setInk(rupee, x, y);
+      setInk(rupee, x - 1, y);
+    }
+    assert.equal(hasRupeeDoubleBarSignature(rupee, w, 0, 0, w, h), true);
+
+    // Synthetic digit '3': right vertical arc + closed lower-left stroke (no full double bar + ink in bottom-left)
+    const three = fillWhite();
+    for (let x = 4; x <= 15; x++) {
+      setInk(three, x, 2);
+      setInk(three, x, 25);
+    }
+    for (let y = 2; y <= 25; y++) {
+      setInk(three, 16, y);
+    }
+    for (let x = 0; x <= 8; x++) {
+      for (let y = 21; y <= 26; y++) setInk(three, x, y);
+    }
+    assert.equal(hasRupeeDoubleBarSignature(three, w, 0, 0, w, h), false);
+  });
+
+  it('wires mandatory fail-closed Marathi safety check, inverted banner scan, and dev diagnostic indicator', () => {
+    const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationOcrEngine.ts'), 'utf8');
+    assert.ok(engineSrc.includes('runMandatoryMarathiSafetyCheck'));
+    assert.ok(engineSrc.includes('buildInvertedBannerCanvas(canvas, 0.36, 0.06)'));
+    assert.ok(engineSrc.includes('targetWord?.bbox ?? targetLine.bbox'));
+    assert.ok(engineSrc.includes('softPreserve: themeKind === \'dark\''));
+    assert.ok(engineSrc.includes('marathiSafetyChecked'));
+    assert.ok(engineSrc.includes('evaluateMarathiSafetyPass'));
+    assert.ok(engineSrc.includes('clearCanvas(bannerCanvas)'));
+
+    const donationViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(donationViewSrc.includes('mrSafe:'));
+  });
+
+  it('requires pixel ₹ proof for row-leading hero amounts, trims copy-icon noise on split-line refs, and accepts standalone Received context', () => {
+    const rowHeroText = [
+      'Payment successful',
+      '& y HELP',
+      '19 Dec 2026, 11:02 PM',
+      'F200 (v] & People /',
+      'Notes: UPI',
+      'UPI transaction ID',
+      '008697140000 a',
+    ].join('\n');
+    const rowParsed = parseDonationOcrText(rowHeroText);
+    assert.equal(rowParsed.status, 'ready');
+    if (rowParsed.status === 'ready') {
+      assert.equal(rowParsed.data.amount, 200);
+      assert.equal(rowParsed.data.upiRef, '008697140000');
+      assert.equal(rowParsed.amountMeta?.requiresPixelProof, true);
+    }
+
+    // Must fail closed without pixel ₹ verification (prevents genuine 3200 / battery noise false accepts)
+    const unverifiedBlocked = reconcileDonationOcrPasses([rowParsed]);
+    assert.equal(unverifiedBlocked.status, 'unreadable_essential');
+    if (unverifiedBlocked.status === 'unreadable_essential') {
+      assert.ok(unverifiedBlocked.missingFields.includes('amount'));
+    }
+
+    // Accepted only when pixel crop verification confirms the rupee glyph & amount
+    const verifiedPass = reconcileDonationOcrPasses([rowParsed], { value: 200, replacedRawValue: 200 });
+    assert.equal(verifiedPass.status, 'ready');
+    if (verifiedPass.status === 'ready') {
+      assert.equal(verifiedPass.data.amount, 200);
+      assert.equal(verifiedPass.amountMeta?.cropVerifiedCurrency, true);
+    }
+
+    // Multi-pass F200 + 3200 row reading resolved safely only when crop matches
+    const rowPass3200 = parseDonationOcrText(rowHeroText.replace('F200 (v] & People /', '3200 © & People'));
+    const multiVerified = reconcileDonationOcrPasses([rowPass3200, rowParsed], { value: 200, replacedRawValue: 3200 });
+    assert.equal(multiVerified.status, 'ready');
+    if (multiVerified.status === 'ready') {
+      assert.equal(multiVerified.data.amount, 200);
+    }
+
+    // Standalone "Received" header above bare decimal hero amount (dark banner crop)
+    const receivedBannerParsed = parseDonationOcrText([
+      '0 Received',
+      '1000.00',
+      'Transaction ID',
+      '236900390000',
+      'Date & Time',
+      '19th Dec 26, 10:26 pm',
+    ].join('\n'));
+    assert.equal(receivedBannerParsed.status, 'ready');
+    if (receivedBannerParsed.status === 'ready') {
+      assert.equal(receivedBannerParsed.data.amount, 1000);
+      assert.equal(receivedBannerParsed.data.upiRef, '236900390000');
+      assert.equal(receivedBannerParsed.data.paymentDate, '19 Dec 2026');
+      assert.equal(receivedBannerParsed.data.paymentTime, '10:26 PM');
+    }
+  });
+
+  it('renders redesigned SaramrutView cleanly in MR & EN with isolated progress toggles, 2-col Adhyays, Sankalp cards, and intact storage keys', () => {
+    const saramrutSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SaramrutView.tsx'), 'utf8');
+    assert.ok(saramrutSrc.includes('grid-cols-1 sm:grid-cols-2'), 'Adhyay grid must be 2-column from sm+');
+    assert.match(saramrutSrc, /e\.stopPropagation\(\);\s*toggleCompleted\(/, 'Completion toggle must stopPropagation so navigation never mutates progress');
+    assert.match(saramrutSrc, /e\.stopPropagation\(\);\s*toggleBookmark\(/, 'Bookmark toggle must stopPropagation');
+    assert.ok(saramrutSrc.includes('saramrutStorage'), 'Must preserve saramrutStorage persistence helper');
+    assert.ok(saramrutSrc.includes("'parchment'") && saramrutSrc.includes("'light'") && saramrutSrc.includes("'night'"), 'Must keep all 3 reader themes');
+
+    // Exact existing storage key names untouched
+    assert.equal(SARAMRUT_STORAGE_KEYS.parayanMode, 'swami_saramrut_parayan_mode');
+    assert.equal(SARAMRUT_STORAGE_KEYS.completed, 'swami_saramrut_completed_adhyays');
+    assert.equal(SARAMRUT_STORAGE_KEYS.bookmark, 'swami_saramrut_bookmark');
+    assert.equal(SARAMRUT_STORAGE_KEYS.lastRead, 'swami_saramrut_last_read');
+    assert.equal(SARAMRUT_STORAGE_KEYS.prefs, 'swami_saramrut_reader_prefs');
+
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const mem = createMemoryStorage();
+    mem.setItem(SARAMRUT_STORAGE_KEYS.completed, JSON.stringify([1, 2]));
+    mem.setItem(SARAMRUT_STORAGE_KEYS.parayanMode, '7day');
+    mem.setItem(SARAMRUT_STORAGE_KEYS.lastRead, JSON.stringify({ adhyayId: 3, scrollPercent: 45, updatedAt: Date.now() }));
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      for (const lang of ['mr', 'en'] as const) {
+        mem.setItem('swami_app_lang', lang);
+        const html = renderToStaticMarkup(
+          React.createElement(LanguageProvider, null, React.createElement(SaramrutView))
+        );
+        assert.ok(html.includes(TRANSLATIONS[lang].saramrutContinueReading));
+        assert.ok(html.includes(lang === 'mr' ? '४५%' : '45%'));
+        assert.ok(html.includes(TRANSLATIONS[lang].saramrut3Day));
+        assert.ok(html.includes(TRANSLATIONS[lang].saramrut7Day));
+        assert.ok(html.includes(TRANSLATIONS[lang].saramrut21Day));
+        assert.ok(html.includes(lang === 'mr' ? '२ पूर्ण' : '2 completed'));
+        assert.ok(html.includes(lang === 'mr' ? '१९ बाकी' : '19 remaining'));
+      }
+    } finally {
+      (globalThis as Record<string, unknown>).window = origWindow;
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+    }
+  });
+});
+
+// ============================================================================
+// 25. M04.03 / M04.04 — DARBAR DEVOTIONAL CONTENT, MANTRA VIBHAG & KENDRA 8-SERVICE
+// ============================================================================
+describe('M04.03 / M04.04 Darbar Devotional Content, PDF Removal & Expanded Kendra Services', () => {
+  it('excludes all 11 source PDFs from public/ & UI, keeps them archived safely, and preserves all sacred texts with zero duplicate IDs or artificial Mantra groups', () => {
+    const ids = STOTRA_INDEX.map(s => s.id);
+    assert.equal(new Set(ids).size, ids.length, 'STOTRA_INDEX must contain zero duplicate IDs');
+
+    const expectedStotraIds = [
+      'shree-mahakali-stotra',
+      'purush-sukta-prakrit',
+      'purush-sukta-sanskrit',
+      'bhusukta',
+      'gurucharitra-avataranika',
+      'swami-charitra-avataranika',
+    ];
+    assert.equal(STOTRA_INDEX.length, 25, 'STOTRA_INDEX must hold 25 Stotras (Mantra Vibhag is separate)');
+    assert.equal(ids.includes('mantra-vibhag'), false, 'Mantra Vibhag must not be duplicated inside Stotra Sangrah');
+    assert.equal(getStotraContent('mantra-vibhag'), null, 'Mantra Vibhag must not remain in STOTRA_CORPUS');
+    for (const id of expectedStotraIds) {
+      assert.ok(getStotraContent(id), `Missing corpus entry for ${id}`);
+    }
+
+    // Dedicated Mantra Vibhag holds all 49 individual mantras sequentially with zero artificial groups
+    assert.equal(MANTRA_VIBHAG_ITEMS.length, 49, 'Expected all 49 individual mantras from all 7 pages');
+    assert.equal(TOTAL_MANTRA_VIBHAG_HEADINGS, 49, 'Expected all 49 Mantra Vibhag headings');
+    MANTRA_VIBHAG_ITEMS.forEach((item, idx) => {
+      assert.equal(item.order, idx + 1, `Mantra sequence mismatch at index ${idx}`);
+      assert.ok(item.heading.trim().length > 0, `Empty heading at mantra ${idx + 1}`);
+      assert.ok(item.verses.length > 0, `Empty text at mantra ${idx + 1}`);
+      assert.equal('sourcePdfUrl' in item, false);
+      assert.equal('pageCount' in item, false);
+    });
+    const allMantraHeadings = MANTRA_VIBHAG_ITEMS.map(m => m.heading);
+    assert.equal(new Set(allMantraHeadings).size, 49, 'Mantra Vibhag headings must be unique (no duplicates)');
+    assert.equal(allMantraHeadings[0], 'श्री स्वामी समर्थ महाराजांचा मंत्र');
+    assert.equal(allMantraHeadings[1], 'गायत्री मंत्र');
+    assert.equal(allMantraHeadings[48], 'स्वसंरक्षण मंत्र');
+
+    for (const mantraFile of ['src/data/darbarMantraVibhagData.ts', 'src/components/MantraVibhagReader.tsx']) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), mantraFile), 'utf8');
+      for (const forbiddenGroup of [
+        'Daily & Gayatri',
+        'Health & Relief',
+        'Memory, Marriage & Prosperity',
+        '६ संग्रह',
+        'DARBAR_MANTRA_VIBHAG_DOCUMENTS',
+      ]) {
+        assert.ok(!src.includes(forbiddenGroup), `${mantraFile} must not include artificial group "${forbiddenGroup}"`);
+      }
+    }
+
+    assert.equal(DARBAR_AARTI_DOCUMENTS.length, 3, 'Expected 3 new Darbar Aarti documents');
+    for (const doc of DARBAR_AARTI_DOCUMENTS) {
+      assert.ok(doc.sections.length > 0, `Aarti ${doc.id} must have sections`);
+      assert.equal('sourcePdfUrl' in doc, false, `Aarti ${doc.id} must not expose sourcePdfUrl`);
+      assert.equal('pageCount' in doc, false, `Aarti ${doc.id} must not expose pageCount`);
+    }
+
+    assert.equal(DARBAR_CHARAN_SEVA_DOCUMENT.sections.length, 12, 'Expected all 12 Charan Seva sections');
+    assert.equal('sourcePdfUrl' in DARBAR_CHARAN_SEVA_DOCUMENT, false);
+    assert.equal('pageCount' in DARBAR_CHARAN_SEVA_DOCUMENT, false);
+
+    // Zero PDFs or private screenshots inside public/assets/aistudio/, all 11 PDFs safely archived in .aistudio/private-archive/
+    const publicAssetsDir = path.resolve(process.cwd(), 'public/assets/aistudio');
+    if (fs.existsSync(publicAssetsDir)) {
+      const publicEntries = fs.readdirSync(publicAssetsDir);
+      const publicPdfs = publicEntries.filter(f => f.toLowerCase().endsWith('.pdf'));
+      assert.equal(publicPdfs.length, 0, `Expected 0 source PDFs in public/assets/aistudio/, found: ${publicPdfs.join(', ')}`);
+      const privateUploads = publicEntries.filter(
+        f => /^WhatsApp_Image_/i.test(f) || /^image_[0-9a-f]+\.png$/i.test(f)
+      );
+      assert.equal(
+        privateUploads.length,
+        0,
+        `Expected 0 private/unreferenced screenshots in public/assets/aistudio/, found: ${privateUploads.join(', ')}`
+      );
+      assert.deepEqual(
+        publicEntries.sort(),
+        [
+          '0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg',
+          'Darbar_QR_136cc54d.png',
+          'img_2912_1024_edcd846d.jpg',
+        ],
+        'Only the 3 approved app images (including owner-provided Darbar donation QR) may remain inside public/assets/aistudio/'
+      );
+    }
+
+    const archiveDir = path.resolve(process.cwd(), '.aistudio/private-archive/assets/aistudio/darbar-pdfs');
+    if (fs.existsSync(archiveDir)) {
+      const archivedPdfs = fs.readdirSync(archiveDir).filter(f => f.toLowerCase().endsWith('.pdf'));
+      assert.equal(archivedPdfs.length, 11, `Expected 11 archived source PDFs, found ${archivedPdfs.length}`);
+    }
+
+    // Confirm zero Original Scan (PDF) / sourcePdfUrl / DARBAR_STOTRA_PDF_URLS references in devotional reader & data files
+    const checkedFiles = [
+      'src/components/DevotionalDocumentReader.tsx',
+      'src/components/MantraVibhagReader.tsx',
+      'src/data/stotras/darbarStotras.ts',
+      'src/data/darbarAartiData.ts',
+      'src/data/darbarCharanSevaData.ts',
+      'src/data/darbarMantraVibhagData.ts',
+      'src/components/StotraSangrahView.tsx',
+    ];
+    for (const rel of checkedFiles) {
+      const content = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+      assert.ok(!content.includes('sourcePdfUrl'), `${rel} must not contain sourcePdfUrl`);
+      assert.ok(!content.includes('Original Scan (PDF)'), `${rel} must not contain Original Scan (PDF)`);
+      assert.ok(!content.includes('DARBAR_STOTRA_PDF_URLS'), `${rel} must not contain DARBAR_STOTRA_PDF_URLS`);
+      assert.ok(!content.includes('/assets/aistudio/'), `${rel} must not link /assets/aistudio/`);
+    }
+
+    // Donation Acknowledgement PDF generator remains intact
+    const donationPdfSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationPdfGenerator.ts'), 'utf8');
+    assert.ok(donationPdfSrc.length > 0, 'Donation PDF generator must remain intact');
+
+    // Public social service data must not contain news references, dates, or outdated stats
+    const socialDataSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/data/kendraSocialServicesData.ts'), 'utf8');
+    for (const banned of ['Sakal', 'esakal', '35,000', '24 November 2023', 'June 2023', '18 hospitals', '18+']) {
+      assert.ok(!socialDataSrc.includes(banned), `kendraSocialServicesData.ts must not expose "${banned}" in public UI`);
+    }
+    assert.equal(Object.keys(KENDRA_SOCIAL_SERVICES).length, 4);
+  });
+
+  it('renders 7-service Nitya Seva home, flat 49-mantra Mantra Vibhag reader, Aarti & Charan Seva, and 8-service Kendra with all 4 social services in MR & EN', () => {
+    const sevaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/NityaSevaView.tsx'), 'utf8');
+    assert.ok(!sevaSrc.includes('agnihotra'), 'Agnihotra must be removed from visible Nitya Seva UI');
+    assert.ok(sevaSrc.includes("id: 'charan_seva'"), 'Charan Seva must be wired in Nitya Seva');
+    assert.ok(sevaSrc.includes("id: 'mantra_vibhag'"), 'Mantra Vibhag must be wired in Nitya Seva');
+    assert.ok(sevaSrc.includes('grid-cols-2'), 'Balanced 2-column Nitya Seva grid preserved');
+
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      for (const lang of ['mr', 'en'] as const) {
+        mem.setItem('swami_app_lang', lang);
+        const homeHtml = renderToStaticMarkup(
+          React.createElement(LanguageProvider, null, React.createElement(NityaSevaView))
+        );
+        assert.ok(homeHtml.includes(lang === 'mr' ? 'चरण सेवा' : 'Charan Seva'));
+        assert.ok(homeHtml.includes(lang === 'mr' ? 'मंत्र विभाग' : 'Mantra Vibhag'));
+        assert.ok(homeHtml.includes(lang === 'mr' ? '४९ मूळ मंत्र' : '49 sacred mantras'));
+        assert.ok(!homeHtml.includes('६ संग्रह'), 'Nitya Seva must not mention artificial 6-collection grouping');
+        assert.ok(!homeHtml.includes(lang === 'mr' ? 'अग्निहोत्र' : 'Agnihotra'));
+        assert.ok(homeHtml.includes(lang === 'mr' ? '२५ दिव्य स्तोत्रे' : '25 sacred texts'));
+
+        const mantraHtml = renderToStaticMarkup(
+          React.createElement(
+            LanguageProvider,
+            null,
+            React.createElement(NityaSevaView, { initialTab: 'mantra_vibhag' })
+          )
+        );
+        assert.ok(mantraHtml.includes('श्री स्वामी समर्थ महाराजांचा मंत्र'));
+        assert.ok(mantraHtml.includes('गायत्री मंत्र'));
+        assert.ok(mantraHtml.includes('स्वसंरक्षण मंत्र'));
+        assert.ok(mantraHtml.includes('type="search"'), 'Mantra Vibhag must offer quick search');
+        assert.ok(mantraHtml.includes(lang === 'mr' ? 'सूची' : 'Index'), 'Mantra Vibhag must include individual mantra index');
+        assert.ok(!mantraHtml.includes('.pdf'), 'Mantra Vibhag reader must not render any PDF link');
+        assert.ok(!mantraHtml.includes('Daily &amp; Gayatri'), 'Mantra Vibhag must not render artificial groupings');
+        assert.ok(!mantraHtml.includes('Health &amp; Relief'), 'Mantra Vibhag must not render artificial groupings');
+        assert.ok(!mantraHtml.includes('Memory, Marriage &amp; Prosperity'), 'Mantra Vibhag must not render artificial groupings');
+
+        const aartiHtml = renderToStaticMarkup(
+          React.createElement(
+            LanguageProvider,
+            null,
+            React.createElement(NityaSevaView, { initialTab: 'aarti' })
+          )
+        );
+        assert.ok(aartiHtml.includes('जय जय स्वामी समर्था'), 'Existing Swami Aarti must be preserved');
+        assert.ok(aartiHtml.includes(lang === 'mr' ? 'भूपाळी' : 'Bhupali'));
+        assert.ok(aartiHtml.includes(lang === 'mr' ? 'सकाळी ८ वाजताच्या आरत्या' : '8:00 AM Morning Aartis'));
+        assert.ok(aartiHtml.includes(lang === 'mr' ? 'सकाळी १०:३० वाजताची नैवेद्य आरती' : '10:30 AM Naivedya'));
+        assert.ok(!aartiHtml.includes('.pdf'), 'Aarti reader must not render any PDF link');
+
+        const charanHtml = renderToStaticMarkup(
+          React.createElement(
+            LanguageProvider,
+            null,
+            React.createElement(NityaSevaView, { initialTab: 'charan_seva' })
+          )
+        );
+        assert.ok(charanHtml.includes('प्रदक्षिणा १ ली'));
+        assert.ok(charanHtml.includes('श्रीगुरु पादुकाष्टक'));
+        assert.ok(charanHtml.includes('शेवट गोड करी'));
+        assert.ok(charanHtml.includes(lang === 'mr' ? 'अनुक्रमणिका' : 'Index'), 'Charan Seva reader must include section quick-jump index');
+        assert.ok(!charanHtml.includes('.pdf'), 'Charan Seva reader must not render any PDF link');
+
+        const kendraHtml = renderToStaticMarkup(
+          React.createElement(LanguageProvider, null, React.createElement(MuhuratAndSevaMargView))
+        );
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'देणगी सेवा' : 'Donation Seva'));
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'कृपासिंधू अभ्यासिका' : 'Krupasindhu Abhyasika'));
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'गोसेवा' : 'Goseva'));
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'आरोग्य मंदिर' : 'Arogya Mandir'));
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'अन्नछत्र व भक्तनिवास' : 'Annachhatra &amp; Bhakt Niwas'));
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'रुग्ण अन्नदान सेवा' : 'Hospital Patient Food Seva'));
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'सेवा दरबार माहिती' : 'Seva Darbar Info'));
+        assert.ok(kendraHtml.includes(lang === 'mr' ? 'दरबार दर्शन गॅलरी' : 'Photo Gallery'));
+        assert.ok(!kendraHtml.includes(lang === 'mr' ? 'शुभ मुहूर्त व सेवा मार्ग' : 'Shubh Muhurat'));
+
+        for (const socialId of ['goseva', 'arogya_mandir', 'annachhatra_bhaktniwas', 'rugn_annadan'] as const) {
+          const detailHtml = renderToStaticMarkup(
+            React.createElement(
+              LanguageProvider,
+              null,
+              React.createElement(MuhuratAndSevaMargView, { initialTab: socialId })
+            )
+          );
+          const expectedTitle = lang === 'mr' ? KENDRA_SOCIAL_SERVICES[socialId].titleMr : KENDRA_SOCIAL_SERVICES[socialId].titleEn;
+          assert.ok(detailHtml.includes(expectedTitle.replace(/&/g, '&amp;')), `Missing title for ${socialId}`);
+          assert.ok(detailHtml.includes('tel:+91'), `Missing Darbar contact link in ${socialId}`);
+          assert.ok(detailHtml.includes(OFFICIAL_DARBAR_INSTAGRAM_URL), `Missing official Darbar Instagram link in ${socialId}`);
+          for (const banned of ['Sakal', 'esakal', '35,000', '24 November 2023', 'June 2023', '18 hospitals']) {
+            assert.ok(!detailHtml.includes(banned), `Public ${socialId} view must not display "${banned}"`);
+          }
+        }
+      }
+    } finally {
+      (globalThis as Record<string, unknown>).window = origWindow;
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+    }
+  });
+});
+
+// ============================================================================
+// 26. M05-R3 — SCHEDULED NOTIFICATIONS, OFFLINE GALLERY & OFFICIAL INSTAGRAM
+// ============================================================================
+describe('M05-R3 Notification Reliability, Offline Gallery Notice & Official Instagram', () => {
+  it('validates HH:MM safely and atomically claims expired custom timers exactly once without silent loss', () => {
+    assert.deepEqual(parseTimeHHMM('05:30'), { hour: 5, minute: 30, normalized: '05:30' });
+    assert.deepEqual(parseTimeHHMM('6:05'), { hour: 6, minute: 5, normalized: '06:05' });
+    assert.deepEqual(parseTimeHHMM('25:99'), { hour: 6, minute: 0, normalized: '06:00' });
+    assert.deepEqual(parseTimeHHMM('bad'), { hour: 6, minute: 0, normalized: '06:00' });
+
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const storage = createMemoryStorage();
+    (globalThis as Record<string, unknown>).window = {};
+    (globalThis as Record<string, unknown>).localStorage = storage;
+
+    try {
+      const expiredTs = Date.now() - 5_000;
+      saveCustomTimerState({
+        active: true,
+        targetTimestamp: expiredTs,
+        totalMinutes: 15,
+        purpose: 'japa',
+        soundEnabled: true,
+      });
+
+      // getCustomTimerState must NOT silently delete an expired active timer before catch-up fires
+      const preserved = getCustomTimerState();
+      assert.ok(preserved && preserved.targetTimestamp === expiredTs, 'Expired active timer must remain until claimed');
+
+      // First claim returns timer and removes it; second claim returns null (prevents duplicates)
+      const firstClaim = claimExpiredCustomTimer(Date.now());
+      assert.ok(firstClaim && firstClaim.purpose === 'japa');
+      assert.equal(claimExpiredCustomTimer(Date.now()), null);
+      assert.equal(getCustomTimerState(), null);
+    } finally {
+      (globalThis as Record<string, unknown>).window = origWindow;
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+    }
+  });
+
+  it('wires global lifecycle listeners, non-prompting background checks, offline gallery notice, and clean official Darbar Instagram URL', () => {
+    const notifSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/notificationService.ts'), 'utf8');
+    assert.ok(notifSrc.includes('visibilitychange'));
+    assert.ok(notifSrc.includes('pageshow'));
+    assert.ok(notifSrc.includes("sendDailyNotification(undefined, lang, settings.soundEnabled, false)"));
+    assert.ok(notifSrc.includes('if (delivered) {'), 'Must only record lastNotifiedDate after successful delivery');
+    assert.ok(notifSrc.includes('swami-custom-timer-completed'));
+
+    const swSrc = fs.readFileSync(path.resolve(process.cwd(), 'public/sw-custom.js'), 'utf8');
+    assert.ok(swSrc.includes('/^(\\d{1,2}):(\\d{2})$/'), 'sw-custom.js must validate HH:MM strictly');
+
+    const gallerySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TempleGalleryView.tsx'), 'utf8');
+    assert.ok(gallerySrc.includes('!network.isOnline') && gallerySrc.includes('Offline mode: live Google Photos sync is paused'));
+
+    assert.equal(OFFICIAL_DARBAR_INSTAGRAM_URL, 'https://www.instagram.com/shree_swami_samarth_darbar_jsp/');
+    assert.equal(OFFICIAL_DARBAR_INSTAGRAM_HANDLE, '@shree_swami_samarth_darbar_jsp');
+    assert.ok(!OFFICIAL_DARBAR_INSTAGRAM_URL.includes('fqnt='), 'Tracking query param must be stripped');
+    assert.equal(ABHYASIKA_INFO.instagramUrl, 'https://www.instagram.com/krupasindhu_library_jaysingpur/');
+
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSrc.includes('OFFICIAL_DARBAR_INSTAGRAM_URL'));
+    assert.ok(!appSrc.includes('GURUPITH_INFO.instagramUrl'));
+  });
+});
+
+describe('M05-R4 Authentic Digital Rudraksha Japa Mala', () => {
+  it('renders 108 individual counting beads, top Meru bead, quarter markers, and distinct bead states across MR & EN', () => {
+    const countBeadUses = (html: string, id: string): number =>
+      (html.match(new RegExp(`href="#${id}"`, 'g')) || []).length;
+
+    const zeroHtml = renderToStaticMarkup(
+      React.createElement(RudrakshaJapaMala, {
+        japaCount: 0,
+        beadPulseCount: 0,
+        showCelebration: false,
+        language: 'mr',
+        tapLabel: 'नामस्मरण',
+        targetLabel: 'लक्ष्य: १०८',
+        progressPercentage: 0,
+        onChant: () => {},
+      })
+    );
+    assert.equal(countBeadUses(zeroHtml, 'bead-remaining'), 108, 'At 0, all 108 Rudraksha beads must be remaining');
+    assert.equal(countBeadUses(zeroHtml, 'bead-completed'), 0, 'At 0, zero beads should be completed');
+    assert.ok(!zeroHtml.includes('mala-bead-settle'), 'At 0, no counting bead is active yet');
+    assert.ok(zeroHtml.includes('मेरू') && zeroHtml.includes('नामस्मरण'), 'Marathi Mala should show Meru & नामस्मरण');
+    assert.ok(zeroHtml.includes('>27<') && zeroHtml.includes('>54<') && zeroHtml.includes('>81<'));
+    assert.ok(zeroHtml.includes('aria-label="नामस्मरण करा, सद्य संख्या 0 पैकी १०८"'));
+
+    const midHtml = renderToStaticMarkup(
+      React.createElement(RudrakshaJapaMala, {
+        japaCount: 42,
+        beadPulseCount: 42,
+        showCelebration: false,
+        language: 'en',
+        tapLabel: 'Sacred Chanting',
+        targetLabel: 'Goal: 108',
+        progressPercentage: 39,
+        onChant: () => {},
+      })
+    );
+    assert.equal(countBeadUses(midHtml, 'bead-completed'), 41, 'Beads 1..41 completed via #bead-completed');
+    assert.equal(countBeadUses(midHtml, 'bead-remaining'), 66, 'Beads 43..108 remaining via #bead-remaining');
+    assert.ok(midHtml.includes('mala-bead-settle'), 'Bead 42 must render as elevated active bead');
+    assert.ok(midHtml.includes('mala-ring-ripple'), 'Chant tap must render subtle ripple');
+    assert.ok(midHtml.includes('Meru') && midHtml.includes('Sacred Chanting') && midHtml.includes('>42<'));
+
+    const endHtml = renderToStaticMarkup(
+      React.createElement(RudrakshaJapaMala, {
+        japaCount: 107,
+        beadPulseCount: 107,
+        showCelebration: false,
+        language: 'mr',
+        tapLabel: 'नामस्मरण',
+        targetLabel: 'लक्ष्य: १०८',
+        progressPercentage: 99,
+        onChant: () => {},
+      })
+    );
+    assert.equal(countBeadUses(endHtml, 'bead-completed'), 106);
+    assert.equal(countBeadUses(endHtml, 'bead-remaining'), 1);
+    assert.ok(endHtml.includes('mala-bead-settle'));
+
+    const celebrationHtml = renderToStaticMarkup(
+      React.createElement(RudrakshaJapaMala, {
+        japaCount: 0,
+        beadPulseCount: 108,
+        showCelebration: true,
+        language: 'en',
+        tapLabel: 'Sacred Chanting',
+        targetLabel: 'Goal: 108',
+        progressPercentage: 0,
+        onChant: () => {},
+      })
+    );
+    assert.ok(celebrationHtml.includes('mala-meru-halo'), 'Meru halo must softly illuminate at Mala completion');
+  });
+
+  it('handles rapid 250-chant sequence, 108-boundary Undo safety, vibration prefs, reduced motion, and NityaSevaView MR/EN integration', () => {
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+
+    try {
+      // Rapid consecutive counting across 2 full Malas + 34 chants (zero missed/duplicate counts)
+      let count = 0;
+      let malas = 0;
+      let undoable108 = false;
+      let completedEvents = 0;
+      for (let i = 0; i < 250; i++) {
+        const next = computeJapaIncrement(count, malas);
+        count = next.japaCount;
+        malas = next.totalMalas;
+        undoable108 = next.lastCompletedMalaUndoable;
+        if (next.completedMala) completedEvents += 1;
+      }
+      assert.equal(completedEvents, 2);
+      assert.equal(malas, 2);
+      assert.equal(count, 34);
+      assert.equal(undoable108, false);
+
+      // Exact 108th boundary Undo restores 107 & decrements totalMalas only when just completed
+      const at108 = computeJapaIncrement(107, 3);
+      assert.equal(at108.japaCount, 0);
+      assert.equal(at108.totalMalas, 4);
+      assert.equal(at108.lastCompletedMalaUndoable, true);
+
+      const undo108 = computeJapaUndo(at108.japaCount, at108.totalMalas, at108.lastCompletedMalaUndoable);
+      assert.equal(undo108.applied, true);
+      assert.equal(undo108.revertedMala, true);
+      assert.equal(undo108.japaCount, 107);
+      assert.equal(undo108.totalMalas, 3);
+      assert.equal(undo108.lastCompletedMalaUndoable, false);
+
+      // Undo must NEVER corrupt already-completed Malas once flag is false
+      const safeNoOp = computeJapaUndo(0, 3, false);
+      assert.equal(safeNoOp.applied, false);
+      assert.equal(safeNoOp.totalMalas, 3);
+
+      // Vibration preference persistence round-trip
+      saveJapaFeedbackPrefs({ vibrate: false });
+      assert.equal(mem.getItem(JAPA_FEEDBACK_PREFS_KEY), '{"vibrate":false}');
+      assert.deepEqual(loadJapaFeedbackPrefs(), { vibrate: false });
+      saveJapaFeedbackPrefs({ vibrate: true });
+      assert.deepEqual(loadJapaFeedbackPrefs(), { vibrate: true });
+
+      // Full NityaSevaView integration check with restored state in Marathi & English
+      mem.setItem(JAPA_COUNT_KEY, '63');
+      mem.setItem(TOTAL_MALAS_KEY, '5');
+      const mrView = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(NityaSevaView, { initialTab: 'japa' }))
+      );
+      assert.ok(mrView.includes('॥ श्री स्वामी समर्थ ॥'));
+      assert.ok(mrView.includes('नामस्मरण') && mrView.includes('मेरू'));
+      assert.ok(mrView.includes('पूर्ण') && mrView.includes('सद्य') && mrView.includes('बाकी'));
+      assert.ok(mrView.includes('पूर्ववत') && mrView.includes('कंपन') && mrView.includes('रिसेट'));
+      assert.ok(mrView.includes('63') && mrView.includes('5'));
+
+      const enView = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' } as unknown as React.ComponentProps<typeof LanguageProvider>,
+          React.createElement(NityaSevaView, { initialTab: 'japa' })
+        )
+      );
+      assert.ok(enView.includes('॥ श्री स्वामी समर्थ ॥'));
+
+      // Reduced-motion & compositor-only CSS rules verified
+      const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+      assert.ok(css.includes('.mala-ring-ripple') && css.includes('.mala-bead-settle') && css.includes('.mala-meru-halo'));
+      assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'));
+    } finally {
+      (globalThis as Record<string, unknown>).window = origWindow;
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+    }
+  });
+});
+
+describe('M05-R8 Activated Official Donation Workflow, Wrong-Beneficiary Guard & Featured Kendra Card', () => {
+  it('activates production PDF workflow with plain official QR, removes obsolete lock messages, rejects wrong beneficiaries, and highlights Donation Seva', () => {
+    assert.equal(DARBAR_OFFICIAL_UPI_ID, 'Getepay.gvi.SB0354302@vvsbbank');
+    assert.equal(
+      DARBAR_OFFICIAL_UPI_PAYLOAD,
+      'upi://pay?pa=Getepay.gvi.SB0354302@vvsbbank&pn=Getepay.gvi.SB0354302@vvsbbank'
+    );
+    assert.equal(DONATION_OFFICIAL_CONFIG.officialQrEnabled, true);
+    assert.equal(DONATION_OFFICIAL_CONFIG.officialBeneficiaryName, 'Shri Swami Samarth Seva Darbar, Jaysingpur');
+    assert.equal(DONATION_OFFICIAL_CONFIG.officialQrAssetPath, DARBAR_QR_PLAIN_ASSET_PATH);
+    assert.equal(DONATION_OFFICIAL_CONFIG.officialUpiDisplay, 'Getepay.gvi.SB0354302@vvsbbank');
+    assert.equal(isOfficialDonationEnabled(DONATION_OFFICIAL_CONFIG), true);
+
+    const prodGate = canRunDonationWorkflow({ isDevBuild: false, testQrSessionActive: false });
+    assert.equal(prodGate.allowed, true);
+    assert.equal(prodGate.mode, 'official');
+
+    // Valid isolated screenshot-to-validation pass (official mode enabled)
+    const validDarbarValidation = validateDonorSubmission({
+      donorName: 'Shri Bhakt',
+      city: 'Jaysingpur',
+      ocrResult: {
+        status: 'ready',
+        data: {
+          amount: 501,
+          upiRef: '432112345678',
+          paymentDate: '22 Dec 2026',
+          paymentTime: '11:05 AM',
+          paymentDateTime: '22 Dec 2026, 11:05 AM',
+          beneficiaryName: 'Shree Swami Samarth Seva Darbar',
+        },
+      },
+      isDevBuild: false,
+      testQrSessionActive: false,
+      officialConfig: DONATION_OFFICIAL_CONFIG,
+    });
+    assert.equal(validDarbarValidation.valid, true);
+    if (validDarbarValidation.valid) {
+      assert.equal(validDarbarValidation.mode, 'official');
+    }
+
+    // Null/unreadable beneficiary still allowed (avoids false rejection)
+    const nullPayeeValidation = validateDonorSubmission({
+      donorName: 'Shri Bhakt',
+      city: 'Jaysingpur',
+      ocrResult: {
+        status: 'ready',
+        data: {
+          amount: 501,
+          upiRef: '432112345678',
+          paymentDate: '22 Dec 2026',
+          paymentTime: '11:05 AM',
+          paymentDateTime: '22 Dec 2026, 11:05 AM',
+          beneficiaryName: null,
+        },
+      },
+      isDevBuild: false,
+      testQrSessionActive: false,
+      officialConfig: DONATION_OFFICIAL_CONFIG,
+    });
+    assert.equal(nullPayeeValidation.valid, true);
+
+    // Identifiable unrelated wrong beneficiary is rejected
+    const wrongPayeeValidation = validateDonorSubmission({
+      donorName: 'Shri Bhakt',
+      city: 'Jaysingpur',
+      ocrResult: {
+        status: 'ready',
+        data: {
+          amount: 501,
+          upiRef: '432112345678',
+          paymentDate: '22 Dec 2026',
+          paymentTime: '11:05 AM',
+          paymentDateTime: '22 Dec 2026, 11:05 AM',
+          beneficiaryName: 'Rahul Sharma',
+        },
+      },
+      isDevBuild: false,
+      testQrSessionActive: false,
+      officialConfig: DONATION_OFFICIAL_CONFIG,
+    });
+    assert.equal(wrongPayeeValidation.valid, false);
+    if (!wrongPayeeValidation.valid) {
+      assert.ok(wrongPayeeValidation.errors.includes('wrong_beneficiary'));
+    }
+
+    // Plain QR exists; branded QR asset is removed
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public', DARBAR_QR_PLAIN_ASSET_PATH.replace(/^\//, ''))));
+    assert.equal(
+      fs.existsSync(path.resolve(process.cwd(), 'public/assets/donation/darbar-official-qr-branded.png')),
+      false,
+      'Rejected branded QR asset must be removed'
+    );
+
+    // DonationView source checks: no branded toggle, no personal test QR, no obsolete approval lock copy
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(!donationSrc.includes('darbar-official-qr-branded'));
+    assert.ok(!donationSrc.includes('qrVariant'));
+    assert.ok(!donationSrc.includes('ब्रँडेड QR'));
+    assert.ok(!donationSrc.includes('Branded QR'));
+    assert.ok(!donationSrc.includes('Beneficiary Confirmation Pending'));
+    assert.ok(!donationSrc.includes('लाभार्थी पुष्टी प्रलंबित'));
+    assert.ok(!donationSrc.includes('PDF Acknowledgement Unlocks After Beneficiary Approval'));
+    assert.ok(!donationSrc.includes('dev-test-qr-picker'));
+    assert.ok(!donationSrc.includes('TEST QR — DO NOT PAY'));
+    assert.ok(!donationSrc.includes('handleSelectDevTestQr'));
+    assert.ok(donationSrc.includes('DARBAR_QR_PLAIN_ASSET_PATH'));
+    assert.ok(donationSrc.includes('DARBAR_OFFICIAL_UPI_ID'));
+    assert.ok(donationSrc.includes('showQrZoomModal'));
+    assert.ok(donationSrc.includes('handleCopyUpiId'));
+    assert.ok(donationSrc.includes('cancelInFlightOcr()'));
+    assert.ok(donationSrc.includes('wrong_beneficiary'));
+    assert.ok(donationSrc.includes('15000'));
+    assert.ok(donationSrc.includes('previewDialogRef') && donationSrc.includes('screenshotDialogRef') && donationSrc.includes('qrZoomDialogRef'));
+    assert.ok(donationSrc.includes('id="ack-amount-ro"') && donationSrc.includes('readOnly'));
+
+    // SSR renders plain QR, visible upload input, UPI ID & zero pending-lock text in MR & EN
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const mem = createMemoryStorage();
+    (globalThis as Record<string, unknown>).localStorage = mem;
+    (globalThis as Record<string, unknown>).window = { localStorage: mem };
+    try {
+      const mrHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(DonationView))
+      );
+      assert.ok(mrHtml.includes(DARBAR_QR_PLAIN_ASSET_PATH), 'Plain original official QR must render by default');
+      assert.ok(!mrHtml.includes('darbar-official-qr-branded'));
+      assert.ok(!mrHtml.includes('ब्रँडेड QR') && !mrHtml.includes('साधा मूळ QR'));
+      assert.ok(mrHtml.includes('Getepay.gvi.SB0354302@vvsbbank'));
+      assert.ok(mrHtml.includes('QR मोठा पहा'));
+      assert.ok(mrHtml.includes('id="donation-screenshot-input"'), 'Screenshot upload entry point must be visible by default');
+      assert.ok(!mrHtml.includes('लाभार्थी पुष्टी प्रलंबित'));
+      assert.ok(!mrHtml.includes('TEST QR'));
+
+      mem.setItem('swami_app_lang', 'en');
+      const enHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(DonationView))
+      );
+      assert.ok(enHtml.includes(DARBAR_QR_PLAIN_ASSET_PATH));
+      assert.ok(enHtml.includes('Enlarge QR'));
+      assert.ok(enHtml.includes('id="donation-screenshot-input"'));
+      assert.ok(!enHtml.includes('Beneficiary Confirmation Pending'));
+
+      // Kendra home renders Donation Seva as the first full-width featured horizontal card
+      mem.setItem('swami_app_lang', 'mr');
+      const kendraHtml = renderToStaticMarkup(
+        React.createElement(LanguageProvider, null, React.createElement(MuhuratAndSevaMargView))
+      );
+      assert.ok(kendraHtml.includes('col-span-2'));
+      assert.ok(kendraHtml.includes('देणगी सेवा'));
+      assert.ok(kendraHtml.indexOf('देणगी सेवा') < kendraHtml.indexOf('कृपासिंधू अभ्यासिका'));
+    } finally {
+      (globalThis as Record<string, unknown>).window = origWindow;
+      (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+    }
+  });
+});
+
+// ============================================================================
+// Suite 29: App-Wide LIFO Back/Close & Browser/Android History Stack
+// ============================================================================
+describe('Navigation Audit: LIFO Back stack, deduplication, safe exit & view wiring', () => {
+  it('dismisses nested layers strictly in LIFO order (tab -> subview -> dialog -> nested dialog) with zero duplicates', async () => {
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const listeners = new Map<string, Array<() => void>>();
+    const historyStack: Array<unknown> = [{ initial: true }];
+    let historyIndex = 0;
+
+    const mockWindow = {
+      history: {
+        get state() {
+          return historyStack[historyIndex];
+        },
+        replaceState(state: unknown) {
+          historyStack[historyIndex] = state;
+        },
+        pushState(state: unknown) {
+          historyStack.splice(historyIndex + 1);
+          historyStack.push(state);
+          historyIndex = historyStack.length - 1;
+        },
+        back() {
+          if (historyIndex > 0) {
+            historyIndex -= 1;
+            const cbs = listeners.get('popstate') ?? [];
+            cbs.forEach(fn => fn());
+          }
+        },
+      },
+      addEventListener(event: string, cb: () => void) {
+        const list = listeners.get(event) ?? [];
+        list.push(cb);
+        listeners.set(event, list);
+      },
+      removeEventListener(event: string, cb: () => void) {
+        const list = (listeners.get(event) ?? []).filter(fn => fn !== cb);
+        listeners.set(event, list);
+      },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    };
+
+    const firePopState = () => {
+      const cbs = listeners.get('popstate') ?? [];
+      cbs.forEach(fn => fn());
+    };
+
+    (globalThis as Record<string, unknown>).window = mockWindow;
+    const controller = createBackNavigationController();
+    try {
+      const dismissed: string[] = [];
+
+      // Stack: tab -> subview -> dialog -> nested dialog
+      controller.register('main-tab', 'tab', () => dismissed.push('main-tab'));
+      controller.register('kendra-subview', 'subview', () => dismissed.push('kendra-subview'));
+      controller.register('day-details', 'dialog', () => dismissed.push('day-details'));
+      controller.register('datta-poster', 'dialog', () => dismissed.push('datta-poster'));
+
+      // Re-registering an existing active ID must NOT push duplicate history entries
+      const depthBeforeDup = historyStack.length;
+      controller.register('datta-poster', 'dialog', () => dismissed.push('datta-poster-updated'));
+      assert.equal(historyStack.length, depthBeforeDup, 'Duplicate ID must not create extra history entry');
+      assert.equal(controller.getStackSnapshot().length, 4);
+
+      // Pop 1: nested poster dialog first
+      firePopState();
+      assert.deepEqual(dismissed, ['datta-poster-updated']);
+      assert.equal(controller.getStackSnapshot().length, 3);
+
+      // Pop 2: parent day-details dialog
+      firePopState();
+      assert.deepEqual(dismissed, ['datta-poster-updated', 'day-details']);
+      assert.equal(controller.getStackSnapshot().length, 2);
+
+      // Pop 3: subview before main tab
+      firePopState();
+      assert.deepEqual(dismissed, ['datta-poster-updated', 'day-details', 'kendra-subview']);
+      assert.equal(controller.getStackSnapshot().length, 1);
+
+      // Pop 4: secondary tab back to Calendar home
+      firePopState();
+      assert.deepEqual(dismissed, [
+        'datta-poster-updated',
+        'day-details',
+        'kendra-subview',
+        'main-tab',
+      ]);
+      assert.equal(controller.getStackSnapshot().length, 0);
+
+      // Pop 5 on empty stack: safe no-op (allows normal browser/app exit)
+      firePopState();
+      assert.equal(dismissed.length, 4);
+
+      // Throwing onDismiss must not crash navigation
+      controller.register('bad-layer', 'dialog', () => {
+        throw new Error('boom');
+      });
+      assert.doesNotThrow(() => firePopState());
+      assert.equal(controller.getStackSnapshot().length, 0);
+    } finally {
+      controller.dispose();
+      controller.resetForTests();
+      (globalThis as Record<string, unknown>).window = origWindow;
+    }
+  });
+
+  it('wires useBackLayer across shared dialog hook, App shell, nested dialogs, Nitya Seva, Kendra, and Saramrut', () => {
+    const expectedFiles: Array<{ rel: string; marker: string }> = [
+      { rel: 'src/hooks/useDialogA11y.ts', marker: 'useBackLayer(' },
+      { rel: 'src/App.tsx', marker: "useBackLayer(activeTab !== 'calendar', 'main-tab'" },
+      { rel: 'src/components/DayDetailsModal.tsx', marker: "useBackLayer(Boolean(day), 'day-details'" },
+      { rel: 'src/components/NityaSevaView.tsx', marker: "useBackLayer(activeTab !== 'home', 'nitya-seva-subview'" },
+      { rel: 'src/components/MuhuratAndSevaMargView.tsx', marker: "useBackLayer(activeView !== 'home', 'kendra-subview'" },
+      { rel: 'src/components/SaramrutView.tsx', marker: "useBackLayer(activeAdhyayId !== null, 'saramrut-adhyay'" },
+    ];
+    for (const { rel, marker } of expectedFiles) {
+      const content = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+      assert.ok(content.includes(marker), `${rel} must wire ${marker}`);
+    }
+  });
+});
+
+
+

@@ -1,15 +1,15 @@
 # Project Master Knowledge Transfer (KT)
 
 - **Project:** Shri Swami Samarth Seva Darbar, Jaysingpur (Offline-First Bilingual PWA)
-- **Repository Reference:** `https://github.com/Aditya5576/Swami-Darbar-Jsp` (`main` synced via Google AI Studio native integration at `M01.04` `9e04cb49e9f52c7d62df90e8ad58b80c92f9a130`, `M02.01` `2f921041d9122b5ed1c525acd5d562505f6f479f`, and `M02.02–R2` `6f3b0d73c64d17c6808af89a2cbfe96f0b6e634d`; **Master Prompt 010 (`M02.03`) workspace edits pending GitHub `main` sync**; owner also created `backup/v2.4.2` & `sync/v2.6.0` branches and holds workspace ZIP backups)
+- **Repository Reference:** `https://github.com/Aditya5576/Swami-Darbar-Jsp` (`main` synced via Google AI Studio native integration at `M01.04` `9e04cb49`, `M02.01` `2f921041`, `M02.02–R2` `6f3b0d73`, and `M02.03` `cee2ee98764ef167ab91ebb4af9ad578bc85d961`; **`M04.01` workspace edits pending GitHub `main` sync**)
 - **Primary Development Platform:** Google AI Studio (Codex/Antigravity used only when explicitly justified and owner-approved)
-- **Application Release (`src/data/releaseNotes.ts:28`):** `2.6.0` (Vite injects `__APP_BUILD_ID__` in production; fallback `'local'`)
+- **Application Release (`src/data/releaseNotes.ts:28`):** `2.6.0` (Vite injects `__APP_BUILD_ID__` in production and `__IS_DEV_SERVER__` strictly during `vite` serve)
 - **Workspace VCS Status:** **No local `.git` metadata (`NO_GIT_REPO`)** in the AI Studio container; origin of pre-M00.02 session edits (`StotraSangrahView.tsx`) remains `UNVERIFIED`.
-- **Latest Verification Snapshot (Verified Master Prompt 010 / M02.03):**
+- **Latest Verification Snapshot (Verified M04.01-R4):**
   - `npm run lint` (`tsc --noEmit`): **PASS** (`0` errors)
-  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`71/71` tests across `19` suites; verified across `Pacific/Auckland`, `UTC`, `America/Los_Angeles`, and `Asia/Kolkata`)
-  - `npm run build` (`vite build` + Workbox `generateSW`): **PASS** (`1714` modules in `1.24s`, `0` warnings, `44` precache entries / `4970.42 KiB`, `dist/` total `5,282,005 B` / `5.04 MiB`, `dist/sw.js` + `dist/manifest.webmanifest`)
-  - Interactive browser runtime, physical iOS/Android device behavior, and live deployed production parity: **UNVERIFIED** (no Chromium/Playwright binary in container)
+  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`83/83` tests across `21` suites)
+  - `NODE_ENV=production npm run build` (`vite build` + Workbox `generateSW`): **PASS** (`1.49s`, `0` warnings, `51` precache entries / `6001.05 KiB`, `0` `ocr/` or raw upload precache entries, `CLEAN: 0 leaks` for `TEST QR` / `swami-template-` / `jsxDEV` / `dev-private-qr` strings in `dist/assets/` & `dist/index.html`)
+  - Interactive browser runtime, screenshots across mobile/tablet/desktop, real BHIM UPI screenshot OCR run, PDF visual print inspection, live haptic/audio feel, and live deployed production parity: **UNVERIFIED** (no Chromium/Playwright binary or attached BHIM screenshot in container)
 
 ## 1. Tech Stack (`package.json`, `vite.config.ts`)
 - **Frontend:** React `19.0.1`, TypeScript `~5.8.2`, Vite `8.3.0`, `@tailwindcss/vite` `4.1.14`, `vite-plugin-pwa` `2.0.0` (Workbox `generateSW`), `lucide-react` `0.546.0`

@@ -321,6 +321,17 @@ export const TempleGalleryView: React.FC = () => {
           </span>
         </div>
 
+        {!network.isOnline && (
+          <div className="px-3.5 py-2 bg-amber-50 border-b border-amber-200 text-[11px] sm:text-xs font-semibold text-amber-950 flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-amber-600 shrink-0" aria-hidden="true" />
+            <span>
+              {language === 'mr'
+                ? 'ऑफलाईन मोड: नवीन गूगल फोटो सिंक तात्पुरते थांबवले आहे. कॅश केलेली व स्थानिक दर्शन छायाचित्रे उपलब्ध आहेत.'
+                : 'Offline mode: live Google Photos sync is paused. Cached and local Darshan photos remain available.'}
+            </span>
+          </div>
+        )}
+
         {/* Dignified Swipeable Photo Stage (Never crops Murti portraits) */}
         <div
           onTouchStart={handleTouchStart}

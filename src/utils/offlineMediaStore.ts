@@ -642,16 +642,19 @@ export async function prepareOfflineSevaApp(
       let thumbUrls = KUMUDINI_SEED_VIDEOS.map(v => v.thumbnailUrl);
 
       if (typeof navigator !== 'undefined' && navigator.onLine) {
+        const controller = new AbortController();
+        const timer = globalThis.setTimeout(() => controller.abort(), 5000);
         try {
-          const controller = new AbortController();
-          const timer = globalThis.setTimeout(() => controller.abort(), 5000);
           const feedRes = await fetch('/api/youtube/kumudinidabade', { signal: controller.signal });
-          globalThis.clearTimeout(timer);
           if (feedRes.ok) {
             await cache.put('/api/youtube/kumudinidabade', feedRes.clone());
             const json = await feedRes.json();
             if (Array.isArray(json?.videos) && json.videos.length > 0) {
-              localStorage.setItem(CHANNEL_CACHE_KEY, JSON.stringify(json.videos));
+              try {
+                localStorage.setItem(CHANNEL_CACHE_KEY, JSON.stringify(json.videos));
+              } catch {
+                // Ignore localStorage quota errors during optional feed caching
+              }
               thumbUrls = json.videos
                 .map((v: { thumbnailUrl?: string }) => v.thumbnailUrl)
                 .filter((u: unknown): u is string => typeof u === 'string' && u.startsWith('https://i.ytimg.com/'));
@@ -659,6 +662,8 @@ export async function prepareOfflineSevaApp(
           }
         } catch {
           // Optional network refresh failed — core readiness unaffected
+        } finally {
+          globalThis.clearTimeout(timer);
         }
       }
 

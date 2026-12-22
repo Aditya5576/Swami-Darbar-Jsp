@@ -131,3 +131,109 @@ export function saveJapaProgress(japaCount: number, totalMalas?: number): Storag
   }
   return { ok: true };
 }
+
+export interface JapaTransitionState {
+  japaCount: number;
+  totalMalas: number;
+  completedMala: boolean;
+  lastCompletedMalaUndoable: boolean;
+}
+
+/**
+ * Pure deterministic bead increment handler (0..107 -> 1..107, 107 -> 0 with totalMalas + 1).
+ */
+export function computeJapaIncrement(currentCount: number, currentTotalMalas: number): JapaTransitionState {
+  const safeCount =
+    Number.isSafeInteger(currentCount) && currentCount >= 0 && currentCount < MAX_JAPA_BEADS
+      ? currentCount
+      : 0;
+  const safeMalas = Number.isSafeInteger(currentTotalMalas) && currentTotalMalas >= 0 ? currentTotalMalas : 0;
+  const nextCount = safeCount + 1;
+  if (nextCount >= MAX_JAPA_BEADS) {
+    return {
+      japaCount: 0,
+      totalMalas: safeMalas + 1,
+      completedMala: true,
+      lastCompletedMalaUndoable: true,
+    };
+  }
+  return {
+    japaCount: nextCount,
+    totalMalas: safeMalas,
+    completedMala: false,
+    lastCompletedMalaUndoable: false,
+  };
+}
+
+/**
+ * Pure deterministic undo handler. Allows undoing an accidental 108th chant ONLY when
+ * `lastCompletedMalaUndoable` is true so previously completed malas can never be corrupted.
+ */
+export function computeJapaUndo(
+  currentCount: number,
+  currentTotalMalas: number,
+  lastCompletedMalaUndoable: boolean
+): { applied: boolean; revertedMala: boolean; japaCount: number; totalMalas: number; lastCompletedMalaUndoable: boolean } {
+  const safeCount =
+    Number.isSafeInteger(currentCount) && currentCount >= 0 && currentCount < MAX_JAPA_BEADS
+      ? currentCount
+      : 0;
+  const safeMalas = Number.isSafeInteger(currentTotalMalas) && currentTotalMalas >= 0 ? currentTotalMalas : 0;
+
+  if (safeCount > 0) {
+    return {
+      applied: true,
+      revertedMala: false,
+      japaCount: safeCount - 1,
+      totalMalas: safeMalas,
+      lastCompletedMalaUndoable: false,
+    };
+  }
+  if (lastCompletedMalaUndoable && safeMalas > 0) {
+    return {
+      applied: true,
+      revertedMala: true,
+      japaCount: MAX_JAPA_BEADS - 1,
+      totalMalas: safeMalas - 1,
+      lastCompletedMalaUndoable: false,
+    };
+  }
+  return {
+    applied: false,
+    revertedMala: false,
+    japaCount: safeCount,
+    totalMalas: safeMalas,
+    lastCompletedMalaUndoable: false,
+  };
+}
+
+export const JAPA_FEEDBACK_PREFS_KEY = 'swami_japa_feedback_prefs_v1';
+
+export interface JapaFeedbackPrefs {
+  vibrate: boolean;
+}
+
+export function loadJapaFeedbackPrefs(): JapaFeedbackPrefs {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { vibrate: true };
+    }
+    const raw = localStorage.getItem(JAPA_FEEDBACK_PREFS_KEY);
+    if (!raw) return { vibrate: true };
+    const parsed = JSON.parse(raw) as Partial<{ vibrate: boolean }>;
+    return {
+      vibrate: typeof parsed.vibrate === 'boolean' ? parsed.vibrate : true,
+    };
+  } catch {
+    return { vibrate: true };
+  }
+}
+
+export function saveJapaFeedbackPrefs(prefs: JapaFeedbackPrefs): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(JAPA_FEEDBACK_PREFS_KEY, JSON.stringify({ vibrate: Boolean(prefs.vibrate) }));
+  } catch {
+    // Non-critical UI preference — never block counting
+  }
+}

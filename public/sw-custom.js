@@ -66,10 +66,12 @@ async function writeNotifPrefs(prefs) {
 }
 
 function isPastScheduledLocalTime(now, timeStr) {
-  const parts = String(timeStr || '06:00').split(':');
-  const targetH = Number(parts[0]);
-  const targetM = Number(parts[1]);
-  if (!Number.isFinite(targetH) || !Number.isFinite(targetM)) return true;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(timeStr || '06:00').trim());
+  const targetH = match ? Number(match[1]) : 6;
+  const targetM = match ? Number(match[2]) : 0;
+  if (!Number.isInteger(targetH) || targetH < 0 || targetH > 23 || !Number.isInteger(targetM) || targetM < 0 || targetM > 59) {
+    return now.getHours() >= 6;
+  }
   return (
     now.getHours() > targetH ||
     (now.getHours() === targetH && now.getMinutes() >= targetM)

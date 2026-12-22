@@ -1,8 +1,17 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useId, useRef, type RefObject } from 'react';
+import { useBackLayer } from '../utils/navigationStack';
+
+export interface UseDialogA11yOptions {
+  /** Set true only when another dialog temporarily covers this one and holds its own Back layer. */
+  skipBackLayer?: boolean;
+  /** Optional stable ID for navigation debugging/testing. */
+  backLayerId?: string;
+}
 
 /**
  * Shared accessible dialog behavior:
  * - Escape key closes the dialog
+ * - Browser / Android system Back closes the active dialog before its parent view
  * - Locks document body scroll while open
  * - Captures previously focused element and restores focus on close
  * - Moves focus into the dialog container or specified initialFocusRef on open
@@ -10,12 +19,21 @@ import { useEffect, useRef, type RefObject } from 'react';
 export function useDialogA11y(
   isOpen: boolean,
   onClose: () => void,
-  initialFocusRef?: RefObject<HTMLElement | null>
+  initialFocusRef?: RefObject<HTMLElement | null>,
+  options?: UseDialogA11yOptions
 ): RefObject<HTMLDivElement | null> {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const generatedId = useId();
   onCloseRef.current = onClose;
+
+  useBackLayer(
+    isOpen && !options?.skipBackLayer,
+    options?.backLayerId ?? `dialog-${generatedId}`,
+    'dialog',
+    () => onCloseRef.current()
+  );
 
   useEffect(() => {
     if (!isOpen) return;

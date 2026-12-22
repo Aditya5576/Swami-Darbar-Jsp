@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { PWAInstallButton } from './PWAInstallButton';
-import { Search, Calendar as CalendarIcon, Bell, MapPin, ShieldCheck, WifiOff } from 'lucide-react';
+import { Search, Calendar as CalendarIcon, Bell, MapPin, ShieldCheck, WifiOff, ExternalLink } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { getNotificationSettings } from '../utils/notificationService';
@@ -39,7 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Top Gold Accent Shimmer */}
       <div className="h-[2px] w-full bg-gradient-to-r from-amber-400 via-yellow-100 to-amber-400 opacity-85" />
 
-      <div className="max-w-xl sm:max-w-4xl mx-auto pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2">
+      <div className="max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand & Temple Identity — crisp and legible from 320px up */}
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
           {/* Temple Emblem Medallion with Jaysingpur Murti */}
@@ -67,11 +67,11 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Responsive Title & Location Header — never crushes on 320px–375px screens */}
           <div className="min-w-0 flex-1">
-            <h1 className="text-[13px] sm:text-base font-black tracking-tight text-white leading-tight truncate drop-shadow-2xs">
-              <span className="sm:hidden">
+            <h1 className="text-[13px] sm:text-sm lg:text-base font-black tracking-tight text-white leading-tight truncate drop-shadow-2xs">
+              <span className="lg:hidden">
                 {language === 'mr' ? 'श्री स्वामी समर्थ दरबार' : 'Swami Samarth Darbar'}
               </span>
-              <span className="hidden sm:inline">
+              <span className="hidden lg:inline">
                 {language === 'mr'
                   ? 'श्री स्वामी समर्थ सेवा दरबार, जयसिंगपूर'
                   : 'Shree Swami Samarth Seva Darbar, Jaysingpur'}
@@ -81,15 +81,17 @@ export const Header: React.FC<HeaderProps> = ({
               href="https://share.google/f18TuAysrg8IiGt7x"
               target="_blank"
               rel="noopener noreferrer"
+              aria-label={language === 'mr' ? 'गूगल नकाशावर मंदिर स्थान पहा (नवीन टॅब)' : 'View Temple Location on Google Maps (opens in new tab)'}
               title={language === 'mr' ? 'गूगल नकाशावर मंदिर स्थान पहा' : 'View Temple Location on Map'}
               className="text-[10.5px] sm:text-xs text-amber-200/95 font-semibold leading-tight mt-0.5 inline-flex items-center gap-1 hover:text-white transition-colors duration-150 max-w-full"
             >
-              <MapPin className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-amber-300 shrink-0" />
+              <MapPin className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-amber-300 shrink-0" aria-hidden="true" />
               <span className="underline decoration-amber-300/50 underline-offset-2 truncate">
                 {language === 'mr' ? 'जयसिंगपूर' : 'Jaysingpur'}
               </span>
-              <span className="text-amber-300/70 shrink-0">·</span>
+              <span className="text-amber-300/70 shrink-0" aria-hidden="true">·</span>
               <span className="font-bold text-amber-100 tabular-nums shrink-0">{currentYear}</span>
+              <ExternalLink className="w-2.5 h-2.5 text-amber-300/80 shrink-0" aria-hidden="true" />
             </a>
           </div>
         </div>

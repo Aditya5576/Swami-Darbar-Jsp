@@ -43,18 +43,17 @@
 - **Blast Radius:** Reads/writes `#app-scroll-container`. **Issues:** Storage reads/writes resolved in `M02.01`; iOS 40ms scroll restore **NOT VERIFIED**.
 
 ### **SD-SEVA-001** — नित्यसेवा / Daily Seva (`src/components/NityaSevaView.tsx`)
-- **Hierarchy:** `AppContent` -> `activeTab === 'nitya_seva'` (lazy). Sub-tabs (`activeTab`):
-  - **SD-SEVA-JAPA:** `📿 १०८ जपमाळ` / `108 Japa Mala` (L210–L421)
-  - **SD-SEVA-STO:** `📜 स्तोत्र संग्रह` / `Stotra Sangrah` -> mounts **SD-STO-001** (L205–L206)
-  - **SD-SEVA-TARAK:** `✨ तारक मंत्र` / `Tarak Mantra` (L425–L630)
-  - **SD-SEVA-VID:** `🎵 स्वामी भजने` / `Swami Bhajans` -> mounts **SD-VID-001** (L207–L208)
-  - **SD-SEVA-AAR:** `🪔 आरती संग्रह` / `Aarti Sangrah` (L169, L633–L641)
-  - **SD-SEVA-AGN:** `🔥 अग्निहोत्र विधी` / `Agnihotra Vidhi` (L170, L633–L641)
-  - **SD-SEVA-ATH:** `🙏 अथर्वशीर्ष` / `Atharvashirsha` (L171, L633–L641)
-- **Lines:** Component L38–L701 (`702`). Japa state & Tarak handlers L41–L202 (with `formatOfflineVaultError` on IDB save failures); Tab bar L204–L228.
-- **Hooks/Props/Imports:** `useLanguage`, `useNetworkStatus`, `useState`, `useEffect`, `useCallback`, `useRef`; props `onOpenOfflineVault?`; imports `NITYA_SEVA_DATA`, `audioChime`, `japaStorage`, `offlineMediaStore`, `OfflineMediaPlayer`, `StotraSangrahView`, `SwamiVideosView`.
-- **Persistence/API:** `localStorage` `'swami_total_malas'`, `'swami_current_japa_count'` guarded via `japaStorage.ts` (strict non-negative integer parsing, quota/unavailable classification, honest reset-write feedback, `role="alert"` warning) + live remount refresh on restore (`M02.02`); IDB `TARAK_MANTRA_MEDIA_ID`; YouTube embed `9f5E0fBuJdU`.
-- **Issues:** Japa & Tarak vault error safety resolved (`M02.01`/`M02.02`); iOS background chant audio **NOT VERIFIED**.
+- **Hierarchy:** `AppContent` -> `activeTab === 'nitya_seva'` (lazy). Opens on a balanced 2-column **Seva Home** grid (`grid-cols-2`, 7 cards with full-width row-4 banner for `Atharvashirsha`, replacing the horizontal scroll bar), with **Back to Seva** header and `swami-nitya-seva-reset-home` BottomNav reset event. Services:
+  - **01 · SD-SEVA-JAPA:** `१०८ जपमाळ` / `108 Japa Mala` — ref-backed instant counting (`computeJapaIncrement`), tactile `touch-manipulation` disc, 108-bead SVG progress arc + quarter bars, glow pulse (`prefers-reduced-motion` safe), independent Vibration & Bell toggles (`swami_japa_feedback_prefs_v1`, outside backup allowlist), safe **Undo (-1)** incl. immediate rollback of accidental 108th chant (`computeJapaUndo`), and inline two-step Reset confirm.
+  - **02 · SD-SEVA-STO:** `स्तोत्र संग्रह` / `Stotra Sangrah` -> mounts **SD-STO-001** *(byte-for-byte untouched)*
+  - **03 · SD-SEVA-TARAK:** `तारक मंत्र` / `Tarak Mantra`
+  - **04 · SD-SEVA-VID:** `स्वामी भजने` / `Swami Bhajans` -> mounts **SD-VID-001**
+  - **05 · SD-SEVA-AAR:** `आरती संग्रह` / `Aarti Sangrah`
+  - **06 · SD-SEVA-AGN:** `अग्निहोत्र विधी` / `Agnihotra Vidhi`
+  - **07 · SD-SEVA-ATH:** `गणपती अथर्वशीर्ष` / `Ganpati Atharvashirsha` (full-width row-4 banner)
+- **Hooks/Props/Imports:** `useLanguage`, `useNetworkStatus`, `useState`, `useEffect`, `useCallback`, `useRef`; props `onOpenOfflineVault?`, `initialTab?`; imports `NITYA_SEVA_DATA`, `audioChime` (independent `vibrate` flag), `japaStorage`, `offlineMediaStore`, `OfflineMediaPlayer`, `StotraSangrahView`, `SwamiVideosView`.
+- **Persistence/API:** `localStorage` `'swami_total_malas'`, `'swami_current_japa_count'` guarded via `japaStorage.ts` (strict non-negative integer parsing, quota/unavailable classification, honest reset-write feedback, `role="alert"` warning) + live remount refresh on restore (`M02.02`); optional UI prefs `'swami_japa_feedback_prefs_v1'`; IDB `TARAK_MANTRA_MEDIA_ID`; YouTube embed `9f5E0fBuJdU`.
+- **Issues:** Japa & Tarak vault error safety resolved (`M02.01`/`M02.02`); iOS background chant audio & device haptics **NOT VERIFIED**.
 
 ### **SD-STO-001** — श्री स्तोत्र संग्रह / Shree Stotra Sangrah (`src/components/StotraSangrahView.tsx`)
 - **Hierarchy:** `SD-SEVA-001` -> `activeTab === 'stotra_sangrah'`
@@ -70,14 +69,14 @@
 - **Persistence/API:** `localStorage` `'swami_kumudini_videos_cache_v1'`; IDB vault; `GET /api/youtube/kumudinidabade` + `i.ytimg.com` + `youtube-nocookie.com`.
 - **Issues:** Third-party iframe `postMessage` Play/Pause depends on YouTube embed state (**POSSIBLE**).
 
-### **SD-KEN-001** — केंद्र व शुभ मुहूर्त / Jaysingpur Darbar & Muhurat (`src/components/MuhuratAndSevaMargView.tsx`)
-- **Hierarchy:** `AppContent` -> `activeTab === 'muhurat_info'` (lazy). Sub-tabs (`activeSubTab`):
-  - **SD-KEN-DARBAR:** `🏛️ जयसिंगपूर सेवा दरबार` (L117–L352 + Fullscreen Darshan Modal L481–L543)
-  - **SD-KEN-GAL:** `📸 दर्शन गॅलरी` -> mounts **SD-GAL-001** (L115)
-  - **SD-KEN-MUH:** `✨ शुभ मुहूर्त` (L355–L407)
-  - **SD-KEN-DEP:** `🌱 सेवा मार्ग १८ विभाग` (L410–L478)
-- **Lines:** Component L30–L545 (`546`). Imports `SHUBH_MUHURATS_2026`, `SEVA_DEPARTMENTS`, `GURUPITH_INFO`, `TempleGalleryView`.
-- **Persistence/API:** None (clipboard copy + external links to Maps, Instagram, Google Meet, `tel:`, `mailto:`).
+### **SD-KEN-001** — केंद्र व शुभ मुहूर्त / Jaysingpur Darbar & Kendra Hub (`src/components/MuhuratAndSevaMargView.tsx`)
+- **Hierarchy:** `AppContent` -> `activeTab === 'muhurat_info'` (lazy). Defaults to 5-block vertical Kendra Home (`KendraViewId = 'home' | 'donation' | 'abhyasika' | 'gurupith' | 'gallery' | 'muhurat_seva'`); supports optional `initialTab?: KendraTabId` (including `'muhurat'`/`'departments'` aliases), prominent **Back to Kendra** button in sub-views, and `swami-kendra-reset-home` event when re-tapping active Kendra BottomNav tab. Service blocks:
+  - **01 · SD-DON-001:** `देणगी सेवा` -> mounts **DonationView** (`src/components/kendra/DonationView.tsx`) — orange/amber/white app theme (`M04.01-R1`/`R2`/`R3`), wrapped in scoped `DonationErrorBoundary` with `snapOuterViewportSafe()`, `hidden`+button pickers, and retryable OCR error card. Production QR & workflow blocked pending official Darbar QR (direct `IS_DEV_BUILD` gating strips 100% of `TEST QR` strings from `dist/`); dev-only 10-step flow retains safe session-only manual local TEST QR picker (no unauthenticated server QR route), 4-step instructions, ephemeral screenshot thumbnail preview, lazy on-device `eng+mar` `tesseract.js` OCR (`donationOcrEngine.ts` with ESM/CJS interop, `errorHandler`, `45s` timeout + `server.ts` `/ocr/lang/:file` `application/octet-stream` without `Content-Encoding: gzip`), read-only amount, review summary, High-DPI Canvas-to-PDF acknowledgement (`donationPdfGenerator.ts` exporting `blob` + `previewBlob` with defensive Devanagari font-size clamping & unedited `swami-original-*.jpg` crops), accessible `useDialogA11y` receipt preview modal, `Preview Again` + `Download PDF`. Ephemeral memory only — zero persistence.
+  - **02 · SD-ABH-001:** `कृपासिंधू अभ्यासिका` -> mounts **KrupasindhuAbhyasikaView** (`src/components/kendra/KrupasindhuAbhyasikaView.tsx`) — orange/amber/white app theme, `ABHYASIKA_INFO.posterAvailable = false` (no broken `<img>` or fake poster), confirmed name, tagline, 5 facilities, 3 `tel:` contacts, Instagram link, full-screen `useDialogA11y` poster viewer ready for when the standalone poster file is added.
+  - **03 · SD-KEN-DARBAR:** `सेवा दरबार माहिती` (address, `श्री गोवर्धन दाभाडे (अण्णा)` / Darbar contacts, Instagram, email, Aarti schedule, Online Seva Meet, Maps, Copy Address). **Direct Murti Darshan removed from Kendra only (`M04.01`); Swami photographs preserved elsewhere.**
+  - **04 · SD-KEN-GAL:** `दरबार दर्शन गॅलरी` -> mounts **SD-GAL-001**
+  - **05 · SD-KEN-MUH/DEP:** `शुभ मुहूर्त व सेवा मार्ग` — one combined block containing 2 internal segmented tabs (`role="tablist"`): `Shubh Muhurat` (`SHUBH_MUHURATS_2026`) | `18 Seva Departments` (`SEVA_DEPARTMENTS`).
+- **Persistence/API:** None in `SD-KEN-001`, `SD-DON-001`, or `SD-ABH-001` (zero `localStorage`/`sessionStorage`/`IndexedDB`; clipboard copy + external links + `tel:`).
 - **Issues:** Fullscreen Darshan Modal now wired with `useDialogA11y` (`Escape`, scroll lock, focus capture/restore, localized close label — resolved in `M02.01`). Live Google Meet card includes `LIVE` status badge (**CONFIRMED**).
 
 ### **SD-GAL-001** — मंदिर दर्शन गॅलरी / Temple Gallery (`src/components/TempleGalleryView.tsx`)

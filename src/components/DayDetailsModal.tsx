@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import type { DayData } from '../types/calendar';
 import { useLanguage } from '../context/LanguageContext';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { useBackLayer } from '../utils/navigationStack';
 import {
   X,
   Sunrise,
@@ -39,7 +40,11 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
   const [isSaved, setIsSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [showDattaPoster, setShowDattaPoster] = useState(false);
-  const dialogRef = useDialogA11y(Boolean(day) && !showDattaPoster, onClose);
+  useBackLayer(Boolean(day), 'day-details', 'dialog', onClose);
+  const dialogRef = useDialogA11y(Boolean(day) && !showDattaPoster, onClose, undefined, {
+    skipBackLayer: true,
+    backLayerId: 'day-details',
+  });
 
   useEffect(() => {
     if (day) {
@@ -263,7 +268,7 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
           )}
 
           {/* Compact Single-Row Panchang Timings */}
-          <div className={`grid ${moonriseTime ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-1.5 text-xs`}>
+          <div className={`grid ${moonriseTime ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'} gap-1.5 text-xs`}>
             <div className="p-2 rounded-xl bg-orange-50/70 border border-orange-100 min-w-0">
               <p className="text-[10px] text-slate-500 font-medium flex items-center gap-1 leading-none">
                 <Sunrise className="w-3 h-3 text-orange-600 shrink-0" />
@@ -284,12 +289,12 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
               </p>
             </div>
 
-            <div className="p-2 rounded-xl bg-red-50/70 border border-red-200 min-w-0">
+            <div className={`p-2 rounded-xl bg-red-50/70 border border-red-200 min-w-0 ${moonriseTime ? '' : 'col-span-2 sm:col-span-1'}`}>
               <p className="text-[10px] text-red-700 font-bold flex items-center gap-1 leading-none">
                 <Clock className="w-3 h-3 text-red-600 shrink-0" />
                 <span className="truncate">{t('rahuKaal')}</span>
               </p>
-              <p className="font-black text-red-950 text-[11px] truncate whitespace-nowrap mt-1">
+              <p className="font-black text-red-950 text-[11px] leading-snug mt-1">
                 {rahuKaal.formattedRange}
               </p>
             </div>

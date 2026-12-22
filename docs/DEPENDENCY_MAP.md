@@ -15,6 +15,8 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
       │         │    ├── StotraSangrahView [SD-STO-001] ──(lazy import)──> stotraCorpus.ts
       │         │    └── SwamiVideosView [SD-VID-001] ──> OfflineMediaPlayer [SD-PLY-001]
       │         └── (lazy) MuhuratAndSevaMargView [SD-KEN-001]
+      │              ├── DonationView [SD-DON-001] ──(lazy)──> donationOcrEngine (tesseract.js eng+mar) + donationPdfGenerator (jsPDF)
+      │              ├── KrupasindhuAbhyasikaView [SD-ABH-001]
       │              └── TempleGalleryView [SD-GAL-001]
       ├── BottomNav [SD-NAV-001] (triggers TAB_PREFETCHERS on touch/hover/focus)
       ├── DayDetailsModal [SD-MOD-DAY-001] ──(createPortal)──> DattaJayantiPosterModal [SD-MOD-PST-001]

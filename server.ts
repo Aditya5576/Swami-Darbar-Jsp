@@ -30,6 +30,64 @@ const TEMPLE_ALBUM_TITLE = 'Swami Samarth Darbar';
 const GOOGLE_PHOTO_URL_REGEX = /https:\/\/lh3\.googleusercontent\.com\/pw\/[A-Za-z0-9_-]{20,}/g;
 const GALLERY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const MAX_PHOTO_DOWNLOAD_BYTES = 15 * 1024 * 1024; // 15 MB hard download cap
+const MAX_RSS_RESPONSE_BYTES = 1 * 1024 * 1024; // 1 MB upstream YouTube XML cap
+const MAX_GALLERY_HTML_BYTES = 5 * 1024 * 1024; // 5 MB upstream Google Photos HTML cap
+const ALLOWED_DOWNLOAD_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_CONCURRENT_PHOTO_DOWNLOADS = 10;
+const MAX_DOWNLOADS_PER_IP_PER_MIN = 30;
+const DOWNLOAD_RATE_WINDOW_MS = 60 * 1000;
+let activePhotoDownloads = 0;
+const downloadRateByIp = new Map<string, { count: number; resetAt: number }>();
+
+async function readBoundedResponseText(response: globalThis.Response, maxBytes: number): Promise<string> {
+  const rawLen = response.headers.get('content-length');
+  const declared = rawLen !== null ? Number(rawLen) : NaN;
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error('UPSTREAM_RESPONSE_TOO_LARGE');
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error('UPSTREAM_RESPONSE_TOO_LARGE');
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('UPSTREAM_RESPONSE_TOO_LARGE');
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function checkDownloadRateLimit(ip: string, now: number): boolean {
+  if (downloadRateByIp.size > 500) {
+    for (const [k, v] of downloadRateByIp.entries()) {
+      if (now >= v.resetAt) downloadRateByIp.delete(k);
+    }
+  }
+  const entry = downloadRateByIp.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    downloadRateByIp.set(ip, { count: 1, resetAt: now + DOWNLOAD_RATE_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= MAX_DOWNLOADS_PER_IP_PER_MIN) return false;
+  entry.count += 1;
+  return true;
+}
 
 interface TemplePhotoItem {
   id: string;
@@ -182,7 +240,7 @@ async function fetchLiveChannelVideos(): Promise<ChannelVideo[]> {
       throw new Error(`YouTube feed HTTP ${response.status}`);
     }
 
-    const xmlText = await response.text();
+    const xmlText = await readBoundedResponseText(response, MAX_RSS_RESPONSE_BYTES);
     const videos = parseYouTubeAtomFeed(xmlText);
     if (videos.length === 0) {
       throw new Error('Empty YouTube feed response');
@@ -212,7 +270,7 @@ async function fetchLiveTempleAlbumPhotos(): Promise<{ title: string; photos: Te
       throw new Error(`Google Photos album HTTP ${response.status}`);
     }
 
-    const html = await response.text();
+    const html = await readBoundedResponseText(response, MAX_GALLERY_HTML_BYTES);
     const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/);
     const rawTitle = titleMatch?.[1] ? decodeXmlEntities(titleMatch[1]) : TEMPLE_ALBUM_TITLE;
 
@@ -329,13 +387,14 @@ export async function streamBoundedImageDownload(
       return;
     }
 
-    const contentType = upstream.headers.get('content-type') || 'image/jpeg';
-    if (!contentType.toLowerCase().startsWith('image/')) {
+    const rawContentType = (upstream.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_DOWNLOAD_IMAGE_TYPES.has(rawContentType)) {
       if (!res.headersSent) {
         res.status(502).json({ error: 'Unexpected response format' });
       }
       return;
     }
+    const contentType = rawContentType;
 
     const rawContentLength = upstream.headers.get('content-length');
     const declaredLength = rawContentLength !== null ? Number(rawContentLength) : NaN;
@@ -473,6 +532,13 @@ export async function streamBoundedImageDownload(
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    res.setHeader('Content-Security-Policy', "base-uri 'self'; object-src 'none'");
+    next();
+  });
 
   // Live YouTube channel feed proxy for @kumudinidabade (auto-updates with new uploads)
   app.get('/api/youtube/kumudinidabade', async (req: Request, res: Response) => {
@@ -620,12 +686,50 @@ async function startServer() {
       return;
     }
 
-    await streamBoundedImageDownload(req, res, {
-      url: `${photo.baseUrl}=w1800`,
-      fileNamePrefix: `swami-samarth-darbar-darshan-${rawIdx}`,
-      maxBytes: MAX_PHOTO_DOWNLOAD_BYTES,
-      timeoutMs: 12000,
-    });
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    if (!checkDownloadRateLimit(clientIp, Date.now())) {
+      res.status(429).json({ error: 'Too many photo download requests. Please retry shortly.' });
+      return;
+    }
+    if (activePhotoDownloads >= MAX_CONCURRENT_PHOTO_DOWNLOADS) {
+      res.status(429).json({ error: 'Photo downloads are busy. Please retry shortly.' });
+      return;
+    }
+
+    activePhotoDownloads += 1;
+    try {
+      await streamBoundedImageDownload(req, res, {
+        url: `${photo.baseUrl}=w1800`,
+        fileNamePrefix: `swami-samarth-darbar-darshan-${rawIdx}`,
+        maxBytes: MAX_PHOTO_DOWNLOAD_BYTES,
+        timeoutMs: 12000,
+      });
+    } finally {
+      activePhotoDownloads = Math.max(0, activePhotoDownloads - 1);
+    }
+  });
+
+  // Strict allowlisted OCR language pack route: serves raw .traineddata.gz bytes with
+  // explicit application/octet-stream and NO Content-Encoding: gzip header so browsers/proxies
+  // never auto-decompress the archive before Tesseract.js reads it.
+  const ALLOWED_OCR_LANG_FILES = new Set(['eng.traineddata.gz', 'mar.traineddata.gz']);
+  app.get('/ocr/lang/:file', (req: Request, res: Response) => {
+    const file = String(req.params.file || '');
+    if (!ALLOWED_OCR_LANG_FILES.has(file)) {
+      res.status(404).end();
+      return;
+    }
+    const baseDir = path.resolve(__dirname, IS_PROD ? 'dist' : 'public', 'ocr', 'lang');
+    const resolved = path.resolve(baseDir, file);
+    if (!resolved.startsWith(baseDir + path.sep) || !fs.existsSync(resolved)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.removeHeader('Content-Encoding');
+    res.sendFile(resolved);
   });
 
   if (!IS_PROD) {
@@ -635,6 +739,7 @@ async function startServer() {
       res.type('application/javascript; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.send(`
+import '/@vite/env';
 const sheetsMap = new Map();
 export function updateStyle(id, content) {
   let style = sheetsMap.get(id);
@@ -716,6 +821,9 @@ export class ErrorOverlay extends HTMLElement {}
         },
       })
     );
+    app.use('/assets', (_req: Request, res: Response) => {
+      res.status(404).end();
+    });
     app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));

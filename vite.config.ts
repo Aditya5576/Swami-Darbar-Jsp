@@ -4,26 +4,21 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
+  const isDevServer = command === 'serve' && mode !== 'production';
   const buildId = mode === 'production' ? `build-${Date.now()}` : 'dev';
   return {
     define: {
       __APP_BUILD_ID__: JSON.stringify(buildId),
+      __IS_DEV_SERVER__: JSON.stringify(isDevServer),
     },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'favicon.ico',
-          'apple-touch-icon.png',
-          'icon.svg',
-          'splash-murti-mobile.webp',
-          'splash-murti-opt.webp',
-          'splash-murti-opt.jpg',
-          'datta-jayanti-poster-2026.jpg',
-        ],
+        includeAssets: [],
+        includeManifestIcons: false,
         manifest: {
           id: '/',
           name: 'श्री स्वामी समर्थ सेवा केंद्र, जयसिंगपूर',
@@ -59,13 +54,20 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2,mp3,wav,json}'],
-          globIgnores: ['**/assets/aistudio/image_*.png', '**/test_crop.jpg'],
+          globIgnores: [
+            '**/assets/aistudio/image_*.png',
+            '**/assets/aistudio/*Template*.png',
+            '**/assets/aistudio/WhatsApp_Image_*.jpeg',
+            '**/assets/aistudio/*.pdf',
+            '**/test_crop.jpg',
+            '**/ocr/**',
+          ],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//, /\.(?:png|jpe?g|webp|svg|ico|pdf)$/i],
+          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//, /^\/ocr\//, /\.(?:png|jpe?g|webp|svg|ico|pdf|gz|wasm)$/i],
           ignoreURLParametersMatching: [/^v$/],
           importScripts: ['/sw-custom.js'],
           runtimeCaching: [

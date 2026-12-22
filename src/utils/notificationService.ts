@@ -53,6 +53,21 @@ function getLocalDateKey(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function parseTimeHHMM(timeStr?: string): { hour: number; minute: number; normalized: string } {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(timeStr || '').trim());
+  if (!match) return { hour: 6, minute: 0, normalized: '06:00' };
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    return { hour: 6, minute: 0, normalized: '06:00' };
+  }
+  return {
+    hour,
+    minute,
+    normalized: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+  };
+}
+
 async function syncNotificationPrefsToWorkerStore(settings: NotificationSettings): Promise<void> {
   if (typeof window === 'undefined') return;
 
@@ -280,12 +295,14 @@ export async function requestNotificationPermission(lang: 'mr' | 'en' = 'mr'): P
 export async function sendDailyNotification(
   dayData?: DayData,
   lang: 'mr' | 'en' = 'mr',
-  playChime: boolean = true
+  playChime: boolean = true,
+  allowPrompt: boolean = true
 ): Promise<boolean> {
   if (!isNotificationSupported()) return false;
 
   const permission = Notification.permission;
   if (permission !== 'granted') {
+    if (!allowPrompt) return false;
     const requested = await requestNotificationPermission(lang);
     if (requested !== 'granted') return false;
   }
@@ -657,14 +674,22 @@ export async function testBackgroundNotification(
   }
 }
 
+let dailyDispatchInFlightDate: string | null = null;
+let timerDispatchInFlightTarget: number | null = null;
+
 /**
- * Initializes the daily notification scheduler and syncs preferences with the Service Worker.
+ * Initializes the daily notification scheduler AND global custom timer monitor,
+ * syncing preferences with the Service Worker and recovering missed alerts on app reopen/focus.
  */
 export function initDailyNotificationScheduler(lang: 'mr' | 'en' = 'mr'): () => void {
   if (typeof window === 'undefined') return () => {};
 
   const initialSettings = getNotificationSettings();
-  const syncedSettings: NotificationSettings = { ...initialSettings, language: lang };
+  const syncedSettings: NotificationSettings = {
+    ...initialSettings,
+    time: parseTimeHHMM(initialSettings.time).normalized,
+    language: lang,
+  };
   void syncNotificationPrefsToWorkerStore(syncedSettings);
 
   if ('serviceWorker' in navigator && isNotificationSupported() && Notification.permission === 'granted') {
@@ -676,35 +701,86 @@ export function initDailyNotificationScheduler(lang: 'mr' | 'en' = 'mr'): () => 
     }
   }
 
-  const checkAndTrigger = () => {
+  const checkDailyAlert = async () => {
     const settings = getNotificationSettings();
     if (!settings.enabled) return;
     if (!isNotificationSupported() || Notification.permission !== 'granted') return;
 
     const now = new Date();
-    const [targetHour, targetMinute] = settings.time.split(':').map(Number);
+    const { hour: targetHour, minute: targetMinute, normalized } = parseTimeHHMM(settings.time);
     const isPastTargetTime =
       now.getHours() > targetHour ||
       (now.getHours() === targetHour && now.getMinutes() >= targetMinute);
 
     const todayDateStr = getLocalDateKey(now);
+    if (!isPastTargetTime || settings.lastNotifiedDate === todayDateStr) return;
+    if (dailyDispatchInFlightDate === todayDateStr) return;
 
-    if (isPastTargetTime && settings.lastNotifiedDate !== todayDateStr) {
-      void sendDailyNotification(undefined, lang, settings.soundEnabled);
-      saveNotificationSettings({
-        ...settings,
-        language: lang,
-        lastNotifiedDate: todayDateStr,
-      });
+    dailyDispatchInFlightDate = todayDateStr;
+    try {
+      const delivered = await sendDailyNotification(undefined, lang, settings.soundEnabled, false);
+      if (delivered) {
+        saveNotificationSettings({
+          ...settings,
+          time: normalized,
+          language: lang,
+          lastNotifiedDate: todayDateStr,
+        });
+      }
+    } finally {
+      if (dailyDispatchInFlightDate === todayDateStr) {
+        dailyDispatchInFlightDate = null;
+      }
     }
   };
 
-  checkAndTrigger();
+  const checkExpiredCustomTimer = async () => {
+    const expired = claimExpiredCustomTimer();
+    if (!expired) return;
+    if (timerDispatchInFlightTarget === expired.targetTimestamp) return;
+    timerDispatchInFlightTarget = expired.targetTimestamp;
+    try {
+      await sendTimerAlertNotification(
+        formatTimerPurposeLabel(expired.purpose, lang),
+        lang,
+        expired.soundEnabled
+      );
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('swami-custom-timer-completed', { detail: expired }));
+      }
+    } finally {
+      if (timerDispatchInFlightTarget === expired.targetTimestamp) {
+        timerDispatchInFlightTarget = null;
+      }
+    }
+  };
 
-  const intervalId = window.setInterval(checkAndTrigger, 60000);
+  const runChecks = () => {
+    void checkDailyAlert();
+    void checkExpiredCustomTimer();
+  };
+
+  runChecks();
+
+  const intervalId = window.setInterval(runChecks, 30000);
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      runChecks();
+    }
+  };
+  const handleResume = () => runChecks();
+
+  document.addEventListener('visibilitychange', handleVisibility);
+  window.addEventListener('focus', handleResume);
+  window.addEventListener('pageshow', handleResume);
+  window.addEventListener('online', handleResume);
 
   return () => {
     window.clearInterval(intervalId);
+    document.removeEventListener('visibilitychange', handleVisibility);
+    window.removeEventListener('focus', handleResume);
+    window.removeEventListener('pageshow', handleResume);
+    window.removeEventListener('online', handleResume);
   };
 }
 
@@ -718,16 +794,53 @@ export interface CustomTimerState {
   soundEnabled: boolean;
 }
 
+function formatTimerPurposeLabel(purpose: string, lang: 'mr' | 'en'): string {
+  switch (purpose) {
+    case 'japa':
+      return lang === 'mr' ? 'स्वामी नामजप' : 'Swami Japa';
+    case 'aarti':
+      return lang === 'mr' ? 'आरती / उपासना' : 'Aarti / Upasana';
+    case 'moonrise':
+      return lang === 'mr' ? 'संकष्टी चंद्रोदय' : 'Sankashti Moonrise';
+    default:
+      return lang === 'mr' ? 'सेवा स्मरण' : 'Seva Reminder';
+  }
+}
+
 export function getCustomTimerState(): CustomTimerState | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(CUSTOM_TIMER_KEY);
     if (!raw) return null;
     const parsed: CustomTimerState = JSON.parse(raw);
+    if (!parsed || typeof parsed.targetTimestamp !== 'number' || !Number.isFinite(parsed.targetTimestamp)) {
+      localStorage.removeItem(CUSTOM_TIMER_KEY);
+      return null;
+    }
     if (parsed.active && parsed.targetTimestamp > Date.now()) {
       return parsed;
     }
-    localStorage.removeItem(CUSTOM_TIMER_KEY);
+    // Keep expired active timer intact until claimed by global scheduler / modal so catch-up alert is never lost!
+    return parsed.active ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function claimExpiredCustomTimer(nowMs: number = Date.now()): CustomTimerState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CUSTOM_TIMER_KEY);
+    if (!raw) return null;
+    const parsed: CustomTimerState = JSON.parse(raw);
+    if (!parsed || !parsed.active || typeof parsed.targetTimestamp !== 'number' || !Number.isFinite(parsed.targetTimestamp)) {
+      localStorage.removeItem(CUSTOM_TIMER_KEY);
+      return null;
+    }
+    if (parsed.targetTimestamp <= nowMs) {
+      localStorage.removeItem(CUSTOM_TIMER_KEY);
+      return parsed;
+    }
     return null;
   } catch {
     return null;

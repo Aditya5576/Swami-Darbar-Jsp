@@ -424,10 +424,10 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
                 type="button"
                 onClick={handlePrepareOffline}
                 disabled={isPreparing || isPrecachingCalendar}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 text-center shadow-sm transition active:scale-[0.99] disabled:opacity-70 whitespace-nowrap cursor-pointer"
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 text-center leading-snug shadow-sm transition active:scale-[0.99] disabled:opacity-70 cursor-pointer"
               >
                 <RefreshCw className={`w-4 h-4 shrink-0 ${isPreparing ? 'animate-spin' : ''}`} />
-                <span className="truncate">
+                <span>
                   {isPreparing ? t('preparingOfflineBtn') : t('prepareOfflineBtn')}
                 </span>
               </button>
@@ -438,10 +438,10 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
                 onClick={handlePrecacheCalendar}
                 disabled={isPrecachingCalendar || isPreparing}
                 aria-label={t('precacheCalendarBtn')}
-                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100/90 text-orange-950 border border-orange-300/90 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 text-center shadow-2xs transition active:scale-[0.99] disabled:opacity-70 whitespace-nowrap cursor-pointer"
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100/90 text-orange-950 border border-orange-300/90 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 text-center leading-snug shadow-2xs transition active:scale-[0.99] disabled:opacity-70 cursor-pointer"
               >
                 <Database className={`w-4 h-4 text-orange-700 shrink-0 ${isPrecachingCalendar ? 'animate-pulse' : ''}`} />
-                <span className="truncate">
+                <span>
                   {isPrecachingCalendar ? t('precachingCalendarBtn') : t('precacheCalendarBtn')}
                 </span>
               </button>

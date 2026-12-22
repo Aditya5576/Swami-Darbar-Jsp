@@ -276,7 +276,7 @@ export const StotraSangrahView: React.FC = () => {
             </button>
 
             <div className="min-w-0 flex-1 text-center px-1 hidden sm:block">
-              <p className={`text-sm font-extrabold truncate ${themeStyle.heading}`}>
+              <p className={`text-sm font-extrabold leading-snug line-clamp-1 ${themeStyle.heading}`}>
                 {language === 'mr' ? selectedMeta.titleMr : selectedMeta.titleEn}
               </p>
             </div>
@@ -520,15 +520,15 @@ export const StotraSangrahView: React.FC = () => {
         <div
           className={`px-4 sm:px-6 py-4 border-t flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 ${themeStyle.divider}`}
         >
-          <div className="flex items-center gap-2 flex-1">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
             {prevStotra ? (
               <button
                 type="button"
                 onClick={() => openStotra(prevStotra.id)}
-                className={`min-h-[44px] flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap transition-colors active:scale-95 ${themeStyle.btnNeutral}`}
+                className={`min-h-[44px] flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-start gap-1.5 text-left leading-snug transition-colors active:scale-95 ${themeStyle.btnNeutral}`}
               >
                 <ChevronLeft className="w-4 h-4 shrink-0" />
-                <span className="truncate max-w-[160px]">
+                <span>
                   {language === 'mr' ? prevStotra.titleMr : prevStotra.titleEn}
                 </span>
               </button>
@@ -540,20 +540,20 @@ export const StotraSangrahView: React.FC = () => {
           <button
             type="button"
             onClick={handleRingBell}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs active:scale-95 transition-all"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs active:scale-95 transition-all"
           >
             <Bell className="w-4 h-4 shrink-0" />
             <span>{language === 'mr' ? 'पठण पूर्ण · घंटानाद' : 'Complete · Ring Bell'}</span>
           </button>
 
-          <div className="flex items-center justify-end gap-2 flex-1">
+          <div className="flex items-center justify-end gap-2 flex-1 min-w-0">
             {nextStotra ? (
               <button
                 type="button"
                 onClick={() => openStotra(nextStotra.id)}
-                className={`min-h-[44px] flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center sm:justify-end gap-1.5 whitespace-nowrap transition-colors active:scale-95 ${themeStyle.btnNeutral}`}
+                className={`min-h-[44px] flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-end gap-1.5 text-right leading-snug transition-colors active:scale-95 ${themeStyle.btnNeutral}`}
               >
-                <span className="truncate max-w-[160px]">
+                <span>
                   {language === 'mr' ? nextStotra.titleMr : nextStotra.titleEn}
                 </span>
                 <ChevronRight className="w-4 h-4 shrink-0" />

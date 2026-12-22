@@ -79,7 +79,7 @@ class TempleSoundManager {
   /**
    * Plays a brass temple bell (घंटा) chime
    */
-  playBell(frequency = 880, duration = 1.2) {
+  playBell(frequency = 880, duration = 1.2, vibrate = true) {
     try {
       const ctx = this.getAudioContext();
       if (!ctx) return;
@@ -101,7 +101,7 @@ class TempleSoundManager {
       osc.start();
       osc.stop(ctx.currentTime + duration);
 
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      if (vibrate && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate(25);
       }
     } catch {
@@ -172,7 +172,7 @@ class TempleSoundManager {
   /**
    * Plays celebratory chime when completing 108 beads
    */
-  playCompletionChime() {
+  playCompletionChime(vibrate = true) {
     try {
       const ctx = this.getAudioContext();
       if (!ctx) return;
@@ -180,11 +180,11 @@ class TempleSoundManager {
       const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6 arpeggio
       notes.forEach((freq, idx) => {
         setTimeout(() => {
-          this.playBell(freq, 1.8);
+          this.playBell(freq, 1.8, false);
         }, idx * 180);
       });
 
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      if (vibrate && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate([60, 40, 80]);
       }
     } catch {

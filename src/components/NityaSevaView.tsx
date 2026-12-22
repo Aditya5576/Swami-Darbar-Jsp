@@ -3,8 +3,14 @@ import { NITYA_SEVA_DATA } from '../data/calendar2026Data';
 import { templeSound } from '../utils/audioChime';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { useBackLayer } from '../utils/navigationStack';
 import { SwamiVideosView } from './SwamiVideosView';
 import { StotraSangrahView } from './StotraSangrahView';
+import { DevotionalDocumentReader } from './DevotionalDocumentReader';
+import { DARBAR_AARTI_DOCUMENTS, DevotionalDocumentItem } from '../data/darbarAartiData';
+import { DARBAR_CHARAN_SEVA_DOCUMENT } from '../data/darbarCharanSevaData';
+import { MantraVibhagReader } from './MantraVibhagReader';
+import { RudrakshaJapaMala } from './RudrakshaJapaMala';
 import { OfflineMediaPlayer } from './OfflineMediaPlayer';
 import {
   OfflineMediaRecord,
@@ -18,8 +24,12 @@ import {
 import {
   MAX_JAPA_BEADS,
   StorageWriteResult,
+  computeJapaIncrement,
+  computeJapaUndo,
+  loadJapaFeedbackPrefs,
   loadJapaProgress,
   saveJapaCount,
+  saveJapaFeedbackPrefs,
   saveTotalMalas,
 } from '../utils/japaStorage';
 import {
@@ -36,21 +46,54 @@ import {
   HardDrive,
   WifiOff,
   Gauge,
+  BookOpen,
+  Flame,
+  Footprints,
+  ChevronRight,
+  ArrowLeft,
+  Undo2,
+  Vibrate,
+  Disc3,
 } from 'lucide-react';
+
+export type NityaSevaViewId =
+  | 'home'
+  | 'japa'
+  | 'tarak_mantra'
+  | 'stotra_sangrah'
+  | 'mantra_vibhag'
+  | 'bhajan_videos'
+  | 'aarti'
+  | 'charan_seva';
 
 interface NityaSevaViewProps {
   onOpenOfflineVault?: () => void;
+  initialTab?: NityaSevaViewId;
 }
 
-export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault }) => {
+export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
+  onOpenOfflineVault,
+  initialTab = 'home',
+}) => {
   const { language, t } = useLanguage();
   const network = useNetworkStatus();
-  const [activeTab, setActiveTab] = useState<'japa' | 'tarak_mantra' | 'stotra_sangrah' | 'bhajan_videos' | 'aarti' | 'agnihotra' | 'atharvashirsha'>('japa');
+  const [activeTab, setActiveTab] = useState<NityaSevaViewId>(initialTab);
 
   // Japa Mala State (safely initialized without mutating/resetting existing storage)
   const [initialJapa] = useState(() => loadJapaProgress());
   const [japaCount, setJapaCount] = useState(initialJapa.japaCount);
   const [totalMalas, setTotalMalas] = useState(initialJapa.totalMalas);
+  // Refs ensure rapid multi-taps never drop a single count due to stale closures
+  const japaCountRef = useRef(initialJapa.japaCount);
+  const totalMalasRef = useRef(initialJapa.totalMalas);
+  const lastCompletedUndoRef = useRef(false);
+  const celebrationTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  const [lastCompletedUndoable, setLastCompletedUndoable] = useState(false);
+  const [beadPulseCount, setBeadPulseCount] = useState(0);
+  const [feedbackPrefs, setFeedbackPrefs] = useState(() => loadJapaFeedbackPrefs());
+
   const [japaStorageWarning, setJapaStorageWarning] = useState<string | null>(() => {
     if (!initialJapa.storageAvailable) {
       return language === 'mr'
@@ -62,6 +105,67 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
   const [showCelebration, setShowCelebration] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resetFeedback, setResetFeedback] = useState<string | null>(null);
+
+  const homeScrollTopRef = useRef(0);
+
+  const scrollSevaTop = useCallback(() => {
+    const container = document.getElementById('app-scroll-container');
+    if (container) {
+      container.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  const closeSevaView = useCallback(() => {
+    const restoreTop = homeScrollTopRef.current;
+    setActiveTab('home');
+    setShowResetConfirm(false);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const container = document.getElementById('app-scroll-container');
+        if (container) {
+          container.scrollTo({ top: restoreTop, behavior: 'auto' });
+        }
+      });
+    }
+  }, []);
+
+  const openSevaView = useCallback(
+    (next: NityaSevaViewId) => {
+      if (next === 'home') {
+        closeSevaView();
+        return;
+      }
+      if (activeTab === 'home' && typeof document !== 'undefined') {
+        const container = document.getElementById('app-scroll-container');
+        homeScrollTopRef.current = container ? container.scrollTop : 0;
+      }
+      setActiveTab(next);
+      setShowResetConfirm(false);
+      scrollSevaTop();
+    },
+    [activeTab, closeSevaView, scrollSevaTop]
+  );
+
+  useBackLayer(activeTab !== 'home', 'nitya-seva-subview', 'subview', closeSevaView);
+
+  // Re-tapping the active Nitya Seva bottom-nav button returns cleanly to the Seva Home grid.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResetHome = () => {
+      setActiveTab('home');
+      setShowResetConfirm(false);
+      scrollSevaTop();
+    };
+    window.addEventListener('swami-nitya-seva-reset-home', handleResetHome);
+    return () => window.removeEventListener('swami-nitya-seva-reset-home', handleResetHome);
+  }, [scrollSevaTop]);
+
+  useEffect(() => {
+    return () => {
+      if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current);
+      if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
 
   // Tarak Mantra YouTube + Offline Vault Audio/Song Player State
   const [isPlayingTarak, setIsPlayingTarak] = useState(false);
@@ -146,41 +250,127 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
     [language]
   );
 
+  const showTemporaryFeedback = (msg: string, durationMs = 3000) => {
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    setResetFeedback(msg);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setResetFeedback(null);
+      feedbackTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const toggleVibratePref = () => {
+    setFeedbackPrefs(prev => {
+      const next = { vibrate: !prev.vibrate };
+      saveJapaFeedbackPrefs(next);
+      return next;
+    });
+  };
+
   const handleBeadClick = () => {
-    const nextCount = japaCount + 1;
-    if (nextCount >= MAX_JAPA_BEADS) {
-      setJapaCount(0);
-      const newTotal = totalMalas + 1;
-      setTotalMalas(newTotal);
+    const next = computeJapaIncrement(japaCountRef.current, totalMalasRef.current);
 
-      const countRes = saveJapaCount(0);
-      const malasRes = saveTotalMalas(newTotal);
-      if (!countRes.ok) {
-        setJapaStorageWarning(formatStorageWarning(countRes));
-      } else if (!malasRes.ok) {
-        setJapaStorageWarning(formatStorageWarning(malasRes));
-      } else {
-        setJapaStorageWarning(null);
-      }
+    // 1. Commit authoritative count immediately (before optional audio/haptics)
+    japaCountRef.current = next.japaCount;
+    totalMalasRef.current = next.totalMalas;
+    lastCompletedUndoRef.current = next.lastCompletedMalaUndoable;
+    setJapaCount(next.japaCount);
+    setTotalMalas(next.totalMalas);
+    setLastCompletedUndoable(next.lastCompletedMalaUndoable);
+    setBeadPulseCount(k => k + 1);
+    setShowResetConfirm(false);
 
-      setShowCelebration(true);
-      setTimeout(() => setShowCelebration(false), 4500);
+    // 2. Persist immediately and report any storage errors honestly
+    const countRes = saveJapaCount(next.japaCount);
+    if (!countRes.ok) {
+      setJapaStorageWarning(formatStorageWarning(countRes));
+    } else if (next.completedMala) {
+      const malasRes = saveTotalMalas(next.totalMalas);
+      setJapaStorageWarning(malasRes.ok ? null : formatStorageWarning(malasRes));
     } else {
-      setJapaCount(nextCount);
-      const countRes = saveJapaCount(nextCount);
-      if (!countRes.ok) {
-        setJapaStorageWarning(formatStorageWarning(countRes));
-      } else {
-        setJapaStorageWarning(null);
-      }
+      setJapaStorageWarning(null);
+    }
+
+    // 3. Optional non-blocking haptic feedback (sound removed from Japa Mala)
+    if (next.completedMala) {
+      if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current);
+      setShowCelebration(true);
+      celebrationTimerRef.current = window.setTimeout(() => {
+        setShowCelebration(false);
+        celebrationTimerRef.current = null;
+      }, 5000);
+
+      try {
+        if (feedbackPrefs.vibrate && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([45, 50, 75]);
+        }
+      } catch {}
+    } else {
+      try {
+        if (feedbackPrefs.vibrate && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate(15);
+        }
+      } catch {}
     }
   };
 
+  const handleUndoBead = () => {
+    const res = computeJapaUndo(
+      japaCountRef.current,
+      totalMalasRef.current,
+      lastCompletedUndoRef.current
+    );
+    if (!res.applied) return;
+
+    japaCountRef.current = res.japaCount;
+    totalMalasRef.current = res.totalMalas;
+    lastCompletedUndoRef.current = res.lastCompletedMalaUndoable;
+    setJapaCount(res.japaCount);
+    setTotalMalas(res.totalMalas);
+    setLastCompletedUndoable(res.lastCompletedMalaUndoable);
+
+    if (res.revertedMala) {
+      if (celebrationTimerRef.current !== null) {
+        window.clearTimeout(celebrationTimerRef.current);
+        celebrationTimerRef.current = null;
+      }
+      setShowCelebration(false);
+    }
+
+    const countRes = saveJapaCount(res.japaCount);
+    let malasRes: StorageWriteResult = { ok: true };
+    if (res.revertedMala) {
+      malasRes = saveTotalMalas(res.totalMalas);
+    }
+    if (!countRes.ok || !malasRes.ok) {
+      setJapaStorageWarning(formatStorageWarning(!countRes.ok ? countRes : malasRes));
+    } else {
+      setJapaStorageWarning(null);
+    }
+
+    showTemporaryFeedback(
+      res.revertedMala
+        ? language === 'mr'
+          ? '१०८ वा जप पूर्ववत केला — १०७ वर परत आले.'
+          : 'Undid 108th chant — back to 107.'
+        : language === 'mr'
+        ? 'शेवटचा १ जप पूर्ववत केला.'
+        : 'Undid last bead tap.',
+      2400
+    );
+  };
+
   const handleExecuteReset = (resetAll = false) => {
+    japaCountRef.current = 0;
+    lastCompletedUndoRef.current = false;
     setJapaCount(0);
+    setLastCompletedUndoable(false);
+    setShowCelebration(false);
+
     const countRes = saveJapaCount(0);
     let malasRes: StorageWriteResult = { ok: true };
     if (resetAll) {
+      totalMalasRef.current = 0;
       setTotalMalas(0);
       malasRes = saveTotalMalas(0);
     }
@@ -190,24 +380,25 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
     if (writeFailed) {
       const failedRes = !countRes.ok ? countRes : malasRes;
       setJapaStorageWarning(formatStorageWarning(failedRes));
-      setResetFeedback(
+      showTemporaryFeedback(
         language === 'mr'
           ? 'स्क्रीनवरील संख्या ० झाली, पण डिव्हाइस स्टोरेजमध्ये सेव्ह होऊ शकली नाही.'
-          : 'Counter reset on screen, but could not be saved to device storage.'
+          : 'Counter reset on screen, but could not be saved to device storage.',
+        3500
       );
     } else {
       setJapaStorageWarning(null);
-      setResetFeedback(
+      showTemporaryFeedback(
         language === 'mr'
           ? resetAll
             ? 'जपमाळ व सर्व माळा रिसेट झाल्या!'
             : 'जप संख्या ० वर रिसेट झाली!'
           : resetAll
           ? 'Japa count and all malas reset to 0!'
-          : 'Japa count reset to 0!'
+          : 'Japa count reset to 0!',
+        3500
       );
     }
-    setTimeout(() => setResetFeedback(null), 3500);
   };
 
   const progressPercentage = Math.round((japaCount / 108) * 100);
@@ -215,95 +406,303 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
   const selectedSeva = NITYA_SEVA_DATA.find(item => {
     if (activeTab === 'tarak_mantra') return item.category === 'tarak_mantra';
     if (activeTab === 'aarti') return item.category === 'aarti';
-    if (activeTab === 'agnihotra') return item.category === 'agnihotra';
-    if (activeTab === 'atharvashirsha') return item.id === 'ganpati-atharvashirsha';
     return item.category === 'japa';
   }) || NITYA_SEVA_DATA[0];
 
+  const existingAartiItem = NITYA_SEVA_DATA.find(item => item.category === 'aarti');
+  const allAartiDocuments: DevotionalDocumentItem[] = [
+    ...(existingAartiItem
+      ? [
+          {
+            id: existingAartiItem.id,
+            titleMr: existingAartiItem.title,
+            titleEn: existingAartiItem.titleEn,
+            subtitleMr: existingAartiItem.subtitle,
+            subtitleEn: existingAartiItem.subtitle,
+            timingLabelMr: existingAartiItem.duration,
+            timingLabelEn: '4 min · Main Aarti',
+            sections: [{ verses: existingAartiItem.textMr.split('\n\n') }],
+          },
+        ]
+      : []),
+    ...DARBAR_AARTI_DOCUMENTS,
+  ];
+
+  const canUndo = japaCount > 0 || (lastCompletedUndoable && totalMalas > 0);
+  const beadsCompletedInQuarter = Math.floor(japaCount / 27);
+
+  const sevaBlocks: Array<{
+    id: Exclude<NityaSevaViewId, 'home'>;
+    indexLabel: string;
+    titleMr: string;
+    titleEn: string;
+    metaMr: string;
+    metaEn: string;
+    icon: React.ReactNode;
+    accentClass: string;
+    featured?: boolean;
+  }> = [
+    {
+      id: 'japa',
+      indexLabel: '01',
+      titleMr: '१०८ जपमाळ',
+      titleEn: '108 Japa Mala',
+      metaMr: `${japaCount}/108 · ${totalMalas} माळा पूर्ण`,
+      metaEn: `${japaCount}/108 · ${totalMalas} malas done`,
+      icon: <Disc3 className="w-6 h-6 text-orange-700" aria-hidden="true" />,
+      accentClass: 'bg-orange-100/85',
+      featured: true,
+    },
+    {
+      id: 'stotra_sangrah',
+      indexLabel: '02',
+      titleMr: 'स्तोत्र संग्रह',
+      titleEn: 'Stotra Sangrah',
+      metaMr: '२५ दिव्य स्तोत्रे',
+      metaEn: '25 sacred texts',
+      icon: <BookOpen className="w-6 h-6 text-amber-800" aria-hidden="true" />,
+      accentClass: 'bg-amber-100/80',
+    },
+    {
+      id: 'mantra_vibhag',
+      indexLabel: '03',
+      titleMr: 'मंत्र विभाग',
+      titleEn: 'Mantra Vibhag',
+      metaMr: '४९ मूळ मंत्र',
+      metaEn: '49 sacred mantras',
+      icon: <Flame className="w-6 h-6 text-orange-700" aria-hidden="true" />,
+      accentClass: 'bg-orange-100/75',
+    },
+    {
+      id: 'tarak_mantra',
+      indexLabel: '04',
+      titleMr: 'तारक मंत्र',
+      titleEn: 'Tarak Mantra',
+      metaMr: 'ऑडिओ व पठण',
+      metaEn: 'Audio & lyrics',
+      icon: <Sparkles className="w-6 h-6 text-orange-800" aria-hidden="true" />,
+      accentClass: 'bg-orange-50',
+    },
+    {
+      id: 'aarti',
+      indexLabel: '05',
+      titleMr: 'आरती संग्रह',
+      titleEn: 'Aarti Sangrah',
+      metaMr: 'भूपाळी · आरत्या · नैवेद्य',
+      metaEn: 'Bhupali · Daily Aartis',
+      icon: <Volume2 className="w-6 h-6 text-amber-700" aria-hidden="true" />,
+      accentClass: 'bg-amber-100/75',
+    },
+    {
+      id: 'charan_seva',
+      indexLabel: '06',
+      titleMr: 'चरण सेवा',
+      titleEn: 'Charan Seva',
+      metaMr: 'प्रदक्षिणा · पादुकाष्टक',
+      metaEn: 'Pradakshina · Padukashtak',
+      icon: <Footprints className="w-6 h-6 text-orange-800" aria-hidden="true" />,
+      accentClass: 'bg-amber-100/80',
+    },
+    {
+      id: 'bhajan_videos',
+      indexLabel: '07',
+      titleMr: 'स्वामी भजने',
+      titleEn: 'Swami Bhajans',
+      metaMr: 'भक्तिगीते व व्हिडिओ',
+      metaEn: 'Songs & videos',
+      icon: <Music className="w-6 h-6 text-rose-700" aria-hidden="true" />,
+      accentClass: 'bg-rose-100/70',
+    },
+  ];
+
+  const activeMeta = sevaBlocks.find(b => b.id === activeTab);
+
   return (
     <div className="space-y-3.5 sm:space-y-4">
-      {/* Top Navigation Tabs */}
-      <div className="rounded-2xl sm:rounded-3xl bg-white/95 p-2 sm:p-2.5 shadow-[0_6px_22px_-12px_rgba(154,52,18,0.16)] border border-orange-200/75 flex overflow-x-auto gap-1.5 scrollbar-none">
-        {[
-          { id: 'japa', label: t('japaTab') },
-          { id: 'stotra_sangrah', label: t('stotraSangrahTab') },
-          { id: 'tarak_mantra', label: t('tarakMantraTab') },
-          { id: 'bhajan_videos', label: t('swamiVideosTab') },
-          { id: 'aarti', label: t('aartiTab') },
-          { id: 'agnihotra', label: t('agnihotraTab') },
-          { id: 'atharvashirsha', label: t('atharvashirshaTab') },
-        ].map(tab => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`min-h-[44px] px-3.5 py-2 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all duration-150 active:scale-95 shrink-0 cursor-pointer ${
-              activeTab === tab.id
-                ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-sm'
-                : 'bg-orange-50/75 hover:bg-orange-100/80 text-orange-950 border border-orange-200/60'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {activeTab === 'home' ? (
+        <div key="seva-home" className="space-y-4 nav-transition-fade">
+          <section className="rounded-2xl sm:rounded-3xl bg-gradient-to-br from-amber-50/90 via-white to-orange-50/70 border border-orange-200/60 shadow-[0_2px_14px_-6px_rgba(154,52,18,0.12)] px-4 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-4">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[11px] font-bold text-orange-700 tracking-wide">
+                {language === 'mr' ? '॥ श्री स्वामी समर्थ ॥ · दैनंदिन उपासना' : 'Shree Swami Samarth · Daily Worship'}
+              </p>
+              <h1 className="text-lg sm:text-2xl font-black text-orange-950 leading-snug [text-wrap:balance]">
+                {language === 'mr' ? 'नित्यसेवा विभाग' : 'Nitya Seva'}
+              </h1>
+            </div>
+            <div className="text-right shrink-0 pl-3 border-l border-orange-200/60">
+              <p className="text-[11px] font-semibold text-slate-500 leading-tight">
+                {language === 'mr' ? 'पूर्ण माळा' : 'Completed'}
+              </p>
+              <p className="text-xl sm:text-2xl font-black text-orange-700 tabular-nums leading-tight">
+                {totalMalas}
+              </p>
+            </div>
+          </section>
 
-      {/* Main Tab Content with smooth GPU-composited fade-rise transition */}
-      <div key={activeTab} className="nav-transition-fade">
+          {japaStorageWarning && (
+            <div
+              role="alert"
+              className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-xs font-bold text-amber-950 text-center"
+            >
+              {japaStorageWarning}
+            </div>
+          )}
+
+          <nav
+            aria-label={language === 'mr' ? 'नित्यसेवा विभाग' : 'Nitya Seva services'}
+            className="grid grid-cols-2 gap-3 sm:gap-4"
+          >
+            {sevaBlocks.map(block => {
+              const isFeatured = Boolean(block.featured);
+              return (
+                <button
+                  key={block.id}
+                  type="button"
+                  onClick={() => openSevaView(block.id)}
+                  className={`group w-full h-full text-left rounded-2xl sm:rounded-3xl border border-orange-200/60 hover:border-orange-300 shadow-[0_2px_12px_-6px_rgba(154,52,18,0.1)] hover:shadow-[0_10px_24px_-12px_rgba(154,52,18,0.2)] transition-all duration-150 active:scale-[0.985] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${
+                    isFeatured
+                      ? 'col-span-2 p-4 sm:p-5 bg-gradient-to-r from-amber-50/90 via-white to-orange-50/80 flex items-center gap-3.5 sm:gap-4'
+                      : 'p-4 sm:p-5 bg-white flex flex-col justify-between gap-4'
+                  }`}
+                >
+                  {isFeatured ? (
+                    <>
+                      <div
+                        className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${block.accentClass}`}
+                      >
+                        {block.icon}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="space-y-0.5">
+                          <h2 className="text-sm sm:text-lg font-black text-orange-950 leading-snug">
+                            {language === 'mr' ? block.titleMr : block.titleEn}
+                          </h2>
+                          <p className="text-[11px] sm:text-xs text-slate-600 leading-snug tabular-nums">
+                            {block.indexLabel} · {language === 'mr' ? block.metaMr : block.metaEn}
+                          </p>
+                        </div>
+                        <div className="h-1.5 w-full max-w-[220px] rounded-full bg-amber-100 overflow-hidden" aria-hidden="true">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-600 transition-all duration-200"
+                            style={{ width: `${progressPercentage}%` }}
+                          />
+                        </div>
+                      </div>
+                      <span className="w-9 h-9 rounded-full bg-orange-50 group-hover:bg-orange-600 text-orange-700 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                        <ChevronRight className="w-5 h-5" aria-hidden="true" />
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-2 w-full">
+                        <div
+                          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${block.accentClass}`}
+                        >
+                          {block.icon}
+                        </div>
+                        <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-orange-50 group-hover:bg-orange-600 text-orange-700 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                        </span>
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <h2 className="text-sm sm:text-base font-black text-orange-950 leading-snug [text-wrap:balance]">
+                          {language === 'mr' ? block.titleMr : block.titleEn}
+                        </h2>
+                        <p className="text-[11px] sm:text-xs text-slate-500 leading-snug tabular-nums">
+                          {block.indexLabel} · {language === 'mr' ? block.metaMr : block.metaEn}
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      ) : (
+        <div key={activeTab} className="space-y-3.5 sm:space-y-4 nav-transition-fade">
+          {/* Return to Seva Home Header */}
+          <div className="rounded-2xl bg-white border border-orange-200/80 shadow-xs px-3 py-2.5 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => openSevaView('home')}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-950 border border-orange-200 text-xs sm:text-sm font-extrabold inline-flex flex-nowrap items-center gap-2 cursor-pointer transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{language === 'mr' ? 'सेवेमध्ये परत जा' : 'Back to Seva'}</span>
+            </button>
+            {activeMeta && (
+              <p className="text-xs sm:text-sm font-black text-orange-950 min-w-0 px-1 leading-snug">
+                {language === 'mr' ? activeMeta.titleMr : activeMeta.titleEn}
+              </p>
+            )}
+          </div>
+
       {activeTab === 'stotra_sangrah' ? (
         <StotraSangrahView />
+      ) : activeTab === 'mantra_vibhag' ? (
+        <MantraVibhagReader />
+      ) : activeTab === 'aarti' ? (
+        <DevotionalDocumentReader
+          documents={allAartiDocuments}
+          sectionLabelMr="आरती संग्रह"
+          sectionLabelEn="Aarti Sangrah"
+          initialDocId={allAartiDocuments[0]?.id}
+        />
+      ) : activeTab === 'charan_seva' ? (
+        <DevotionalDocumentReader
+          documents={[DARBAR_CHARAN_SEVA_DOCUMENT]}
+          sectionLabelMr="चरण सेवा"
+          sectionLabelEn="Charan Seva"
+          initialDocId={DARBAR_CHARAN_SEVA_DOCUMENT.id}
+        />
       ) : activeTab === 'bhajan_videos' ? (
         <SwamiVideosView onOpenOfflineVault={onOpenOfflineVault} />
       ) : activeTab === 'japa' ? (
-        <div className="rounded-2xl sm:rounded-3xl bg-white p-4 sm:p-6 shadow-[0_6px_22px_-12px_rgba(154,52,18,0.16)] border border-orange-200/75 text-center space-y-4 sm:space-y-5">
-          {/* Header with Sacred Swami Samarth Darshan Medallion */}
-          <div className="space-y-2">
-            <div className="flex justify-center">
-              <div className="relative">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full p-1 bg-gradient-to-tr from-amber-300 via-orange-500 to-amber-200 shadow-md ring-2 ring-orange-400 overflow-hidden">
-                  <img
-                    src="/pwa-192x192.png"
-                    alt="श्री स्वामी समर्थ"
-                    className="w-full h-full object-cover rounded-full"
-                  />
-                </div>
-                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-red-600 text-white text-[8px] font-black uppercase whitespace-nowrap border border-amber-200 shadow-2xs">
-                  जयसिंगपूर
-                </span>
-              </div>
+        <div className="max-w-4xl mx-auto rounded-3xl bg-[#fffcf7] p-4 sm:p-6 lg:p-8 shadow-[0_10px_32px_-18px_rgba(124,45,18,0.22)] border border-amber-200/80 space-y-4 sm:space-y-5">
+          {/* Header with Sacred Swami Samarth Medallion & Traditional Heading */}
+          <div className="flex flex-col items-center gap-1.5 text-center">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full p-0.5 bg-gradient-to-tr from-amber-300 via-orange-500 to-amber-200 shadow-xs ring-1 ring-amber-400/70 overflow-hidden">
+              <img
+                src="/pwa-192x192.png"
+                alt="श्री स्वामी समर्थ"
+                className="w-full h-full object-cover rounded-full"
+              />
             </div>
-
-            <div className="space-y-1">
-              <span className="px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-900 text-[11px] font-bold border border-orange-200">
-                {t('japaSubtitle')}
-              </span>
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-medium text-amber-800">
+                {t('japaSubtitle')} · {language === 'mr' ? 'जयसिंगपूर' : 'Jaysingpur'}
+              </p>
+              <h2 className="text-xl sm:text-2xl font-black text-orange-950 tracking-tight [text-wrap:balance]">
                 ॥ श्री स्वामी समर्थ ॥
               </h2>
             </div>
           </div>
 
-          {/* Celebration Banner */}
+          {/* Calm Completed Mala Celebration Banner */}
           {showCelebration && (
             <div
               role="status"
               aria-live="polite"
-              className="rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 p-3.5 text-white shadow-md animate-in fade-in duration-300"
+              className="max-w-xl mx-auto rounded-2xl bg-gradient-to-r from-amber-600 via-orange-600 to-amber-600 p-3.5 text-white shadow-sm text-center space-y-0.5"
             >
               <div className="flex items-center justify-center gap-2">
-                <Award className="w-5 h-5 text-amber-200" />
-                <span className="font-extrabold text-sm sm:text-base">
-                  {t('japaCelebration')}
-                </span>
+                <Award className="w-5 h-5 text-amber-100 shrink-0" aria-hidden="true" />
+                <span className="font-extrabold text-sm sm:text-base">{t('japaCelebration')}</span>
               </div>
-              <p className="text-xs text-emerald-100 mt-0.5">{t('japaCelebrationSub')}</p>
+              <p className="text-xs text-amber-50">{t('japaCelebrationSub')}</p>
             </div>
           )}
 
-          {/* Reset Feedback Notification */}
+          {/* Reset / Undo Feedback */}
           {resetFeedback && (
-            <div className="rounded-xl bg-orange-50 border border-orange-300 p-2 text-xs font-bold text-orange-900 flex items-center justify-center gap-1.5 animate-in fade-in">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div
+              role="status"
+              aria-live="polite"
+              className="max-w-xl mx-auto rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-semibold text-orange-950 flex items-center justify-center gap-1.5 text-center"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
               <span>{resetFeedback}</span>
             </div>
           )}
@@ -312,151 +711,194 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
           {japaStorageWarning && (
             <div
               role="alert"
-              className="rounded-xl bg-amber-50 border border-amber-300 p-2 text-xs font-bold text-amber-950 text-center"
+              className="max-w-xl mx-auto rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-xs font-bold text-amber-950 text-center"
             >
               {japaStorageWarning}
             </div>
           )}
 
-          {/* Interactive Circular Mala Wheel & Tap Center (scales cleanly on 320px & landscape) */}
-          <div className="relative flex items-center justify-center py-2 sm:py-4">
-            <svg className="w-52 h-52 xs:w-56 xs:h-56 sm:w-64 sm:h-64 [@media(max-height:520px)]:w-44 [@media(max-height:520px)]:h-44 -rotate-90 transform" viewBox="0 0 100 100">
-              {/* Outer track */}
-              <circle
-                cx="50"
-                cy="50"
-                r="44"
-                className="stroke-amber-100"
-                strokeWidth="6"
-                fill="none"
+          {/* Responsive Sanctuary Grid: Stacked on Mobile/Tablet, Balanced 2-Column on Desktop */}
+          <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-[minmax(0,1.18fr)_minmax(290px,0.82fr)] lg:items-center lg:gap-8">
+            {/* Authentic 108-Bead Digital Rudraksha Japa Mala */}
+            <div className="flex flex-col items-center gap-2.5">
+              <RudrakshaJapaMala
+                japaCount={japaCount}
+                beadPulseCount={beadPulseCount}
+                showCelebration={showCelebration}
+                language={language}
+                tapLabel={t('tapToChant')}
+                targetLabel={t('target108')}
+                progressPercentage={progressPercentage}
+                onChant={handleBeadClick}
               />
-              {/* Active Progress track */}
-              <circle
-                cx="50"
-                cy="50"
-                r="44"
-                className="stroke-orange-600 transition-all duration-150"
-                strokeWidth="6"
-                strokeDasharray="276.46"
-                strokeDashoffset={276.46 - (276.46 * japaCount) / 108}
-                strokeLinecap="round"
-                fill="none"
-              />
-            </svg>
 
-            {/* Central Giant Tappable Bead / Counter Pad */}
-            <button
-              type="button"
-              onClick={handleBeadClick}
-              aria-label={`Chant bead, count ${japaCount} of 108`}
-              className="absolute w-36 h-36 xs:w-40 xs:h-40 sm:w-46 sm:h-46 [@media(max-height:520px)]:w-32 [@media(max-height:520px)]:h-32 rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-orange-700 shadow-lg shadow-orange-600/30 active:scale-95 transition-transform flex flex-col items-center justify-center text-white border-4 border-amber-200 group cursor-pointer focus:outline-none focus:ring-4 focus:ring-orange-300 select-none"
-            >
-              <span className="text-[11px] sm:text-xs font-bold tracking-wider text-amber-100 group-hover:text-white uppercase leading-none">
-                {t('tapToChant')}
-              </span>
-              <span className="text-4xl sm:text-5xl font-black my-1 tracking-tight drop-shadow-md leading-none">
-                {japaCount}
-              </span>
-              <span className="text-[11px] font-bold text-amber-200 leading-none">
-                {t('target108')}
-              </span>
-              <span className="text-[10px] opacity-85 mt-1 font-semibold leading-none">
-                ({progressPercentage}%)
-              </span>
-            </button>
-          </div>
-
-          {/* 108 Mala Beads Visualizer Dots (27 beads x 4 sectors = 108 beads) */}
-          <div className="bg-amber-50/70 p-2.5 sm:p-3 rounded-2xl border border-amber-200/80 space-y-1.5 max-w-md mx-auto">
-            <div className="flex items-center justify-between text-[11px] font-bold text-amber-950 px-1">
-              <span className="flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-orange-600" />
-                <span>{language === 'mr' ? '१०८ मणी प्रगती:' : '108 Beads Tracker:'}</span>
-              </span>
-              <span>{japaCount} / 108</span>
-            </div>
-            {/* Visual beads strip */}
-            <div className="flex flex-wrap items-center justify-center gap-1 max-h-16 overflow-hidden py-1">
-              {Array.from({ length: 54 }).map((_, idx) => {
-                const beadIndex = idx * 2 + 1;
-                const isPassed = japaCount >= beadIndex;
-                const isCurrent = japaCount === beadIndex || japaCount === beadIndex - 1;
-                return (
+              {/* Quiet Unboxed Bead State Legend */}
+              <div className="flex items-center justify-center gap-4 text-[11px] font-medium text-stone-600">
+                <span className="inline-flex items-center gap-1.5">
                   <span
-                    key={idx}
-                    className={`w-2 h-2 rounded-full transition-all ${
-                      isCurrent
-                        ? 'bg-orange-600 ring-2 ring-amber-400 scale-125'
-                        : isPassed
-                        ? 'bg-amber-500'
-                        : 'bg-amber-200/60'
-                    }`}
+                    aria-hidden="true"
+                    className="w-2.5 h-2.5 rounded-full bg-gradient-to-br from-amber-300 via-amber-600 to-orange-900 border border-amber-200"
                   />
-                );
-              })}
+                  <span>{language === 'mr' ? 'पूर्ण' : 'Completed'}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="w-3 h-3 rounded-full bg-gradient-to-br from-yellow-200 via-amber-500 to-orange-700 ring-2 ring-amber-400/60"
+                  />
+                  <span>{language === 'mr' ? 'सद्य' : 'Current'}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="w-2.5 h-2.5 rounded-full bg-gradient-to-br from-amber-800/75 to-stone-900"
+                  />
+                  <span>{language === 'mr' ? 'बाकी' : 'Remaining'}</span>
+                </span>
+              </div>
             </div>
-          </div>
 
-          {/* Mala Stats & Interactive Controls — 2 structured, zero-wrap mobile rows */}
-          <div className="space-y-2 pt-1 max-w-md mx-auto">
-            {/* Row 1: Completed Malas + Reset */}
-            <div className="flex items-center justify-between flex-nowrap gap-2">
-              <div className="min-h-[44px] flex items-center px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm font-bold text-amber-950 whitespace-nowrap truncate min-w-0">
-                <span className="truncate">{t('completedMalas')}</span>
-                <strong className="text-orange-700 text-sm sm:text-base ml-1.5 tabular-nums shrink-0">{totalMalas}</strong>
+            {/* Right / Lower Sanctuary Controls & Quiet Mala Progress */}
+            <div className="w-full max-w-md mx-auto lg:max-w-none space-y-4 lg:border-l lg:border-amber-200/70 lg:pl-8 text-center lg:text-left">
+              {/* Quiet Unboxed Progress Readout + Quarter Milestones */}
+              <div className="space-y-2.5">
+                <div className="flex items-baseline justify-between gap-2 text-xs text-orange-950 tabular-nums">
+                  <span className="font-semibold">
+                    {language === 'mr' ? 'सद्य माळ' : 'Current Mala'}:{' '}
+                    <strong className="font-black text-orange-950">{japaCount}</strong>{' '}
+                    <span className="text-stone-500">/ 108</span>
+                  </span>
+                  <span className="text-stone-600 font-medium">
+                    {t('completedMalas')}{' '}
+                    <strong className="text-orange-800 font-black">{totalMalas}</strong>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5" aria-hidden="true">
+                  {[27, 54, 81, 108].map((mark, idx) => {
+                    const segStart = idx * 27;
+                    const fillPct = Math.max(0, Math.min(100, ((japaCount - segStart) / 27) * 100));
+                    return (
+                      <div key={mark} className="space-y-1 text-center">
+                        <div className="h-1.5 rounded-full bg-amber-100 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-amber-600 to-orange-700 transition-all duration-150"
+                            style={{ width: `${fillPct}%` }}
+                          />
+                        </div>
+                        <p
+                          className={`text-[10px] tabular-nums font-semibold ${
+                            beadsCompletedInQuarter > idx ? 'text-orange-800' : 'text-stone-400'
+                          }`}
+                        >
+                          {mark}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowResetConfirm(true)}
-                aria-label={t('reset')}
-                className="min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 hover:bg-red-50 text-xs font-bold text-red-700 active:scale-95 transition whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                <span>{t('reset')}</span>
-              </button>
-            </div>
-          </div>
+              {/* Balanced 3-Control Action Bar: Undo, Vibrate, Reset */}
+              <div className="grid grid-cols-3 gap-2.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleUndoBead}
+                  disabled={!canUndo}
+                  aria-label={
+                    lastCompletedUndoable
+                      ? language === 'mr'
+                        ? '१०८ वे नामस्मरण पूर्ववत करा'
+                        : 'Undo 108th chant'
+                      : language === 'mr'
+                      ? 'मागील नामस्मरण कमी करा'
+                      : 'Undo last chant'
+                  }
+                  className="min-h-[52px] px-2.5 py-2 rounded-2xl border border-amber-200 bg-white hover:bg-amber-50 disabled:opacity-40 disabled:cursor-not-allowed text-orange-950 text-xs font-semibold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                >
+                  <Undo2 className="w-4 h-4 text-orange-800 shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-full whitespace-nowrap">{language === 'mr' ? 'पूर्ववत' : 'Undo'}</span>
+                </button>
 
-          {/* Inline Reset Confirmation Dialog (100% reliable inside iframe) */}
-          {showResetConfirm && (
-            <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-950 max-w-sm mx-auto space-y-2 animate-in fade-in">
-              <p className="font-bold">
-                {language === 'mr'
-                  ? 'जप संख्या रिसेट करायची आहे का?'
-                  : 'Do you want to reset the Japa counter to 0?'}
+                <button
+                  type="button"
+                  onClick={toggleVibratePref}
+                  aria-pressed={feedbackPrefs.vibrate}
+                  className={`min-h-[52px] px-2.5 py-2 rounded-2xl border text-xs font-semibold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                    feedbackPrefs.vibrate
+                      ? 'border-orange-700 bg-orange-700 text-white'
+                      : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                  }`}
+                >
+                  <Vibrate className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-full whitespace-nowrap">{language === 'mr' ? 'कंपन' : 'Vibrate'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowResetConfirm(true)}
+                  aria-label={t('reset')}
+                  className="min-h-[52px] px-2.5 py-2 rounded-2xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                >
+                  <RotateCcw className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-full whitespace-nowrap">{t('reset')}</span>
+                </button>
+              </div>
+
+              {lastCompletedUndoable && (
+                <p className="text-[11px] font-medium text-amber-800">
+                  {language === 'mr'
+                    ? 'चुकून १०८ वे नामस्मरण मोजले गेल्यास ‘पूर्ववत’ दाबून १०७ वर परत येऊ शकता.'
+                    : 'If the 108th count was accidental, tap Undo to return safely to 107.'}
+                </p>
+              )}
+
+              {/* Inline Reset Confirmation Dialog (100% reliable inside iframe) */}
+              {showResetConfirm && (
+                <div className="p-3.5 rounded-2xl bg-red-50/90 border border-red-200 text-xs text-red-950 space-y-2.5 text-center">
+                  <p className="font-bold">
+                    {language === 'mr'
+                      ? 'सद्य माळेतील नामस्मरण संख्या ० करायची आहे का?'
+                      : 'Reset the current Mala count to 0?'}
+                  </p>
+                  <div className="flex items-center justify-center flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleExecuteReset(false)}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-xs transition cursor-pointer"
+                    >
+                      {language === 'mr' ? 'सद्य संख्या ० करा' : 'Reset Current'}
+                    </button>
+                    {totalMalas > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleExecuteReset(true)}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white font-bold text-xs shadow-xs transition cursor-pointer"
+                      >
+                        {language === 'mr' ? 'सर्व माळा रिसेट करा' : 'Reset All Malas'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowResetConfirm(false)}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white border border-stone-300 text-stone-700 font-bold text-xs hover:bg-stone-100 transition cursor-pointer"
+                    >
+                      {t('cancel')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Calm Daily Seva Note (visible with comfortable breathing room on desktop, concise on mobile) */}
+              <p className="pt-2 border-t border-amber-200/60 text-xs leading-relaxed text-stone-600">
+                {t('japaInstruction')}
               </p>
-              <div className="flex items-center justify-center flex-wrap gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => handleExecuteReset(false)}
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-xs transition whitespace-nowrap"
-                >
-                  {language === 'mr' ? 'संख्या ० करा' : 'Reset Count'}
-                </button>
-                {totalMalas > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleExecuteReset(true)}
-                    className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-red-800 hover:bg-red-900 text-white font-bold text-xs shadow-xs transition whitespace-nowrap"
-                  >
-                    {language === 'mr' ? 'सर्व माळा रिसेट करा' : 'Reset All'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowResetConfirm(false)}
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-100 transition whitespace-nowrap"
-                >
-                  {t('cancel')}
-                </button>
-              </div>
             </div>
-          )}
+          </div>
         </div>
       ) : (
         /* Textual Stotras & Aarti View */
-        <div className="rounded-2xl sm:rounded-3xl bg-white p-4 sm:p-6 shadow-xs border border-orange-100 space-y-4">
+        <div className="max-w-3xl mx-auto rounded-2xl sm:rounded-3xl bg-white p-4 sm:p-6 shadow-xs border border-orange-100 space-y-4">
           <div className="border-b border-orange-100 pb-3">
             <div className="flex items-center justify-between flex-nowrap gap-2">
               <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-800 text-[11px] font-bold whitespace-nowrap truncate">
@@ -497,8 +939,8 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                   className="hidden"
                 />
 
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <div className="w-10 h-10 rounded-xl p-0.5 bg-amber-200 ring-2 ring-white/70 overflow-hidden shrink-0 shadow-xs">
                       <img
                         src="/pwa-192x192.png"
@@ -514,7 +956,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                         </span>
                       </div>
                       <h3 className="text-sm sm:text-base font-black text-white truncate">
-                        संपूर्ण तारक मंत्र - Suvarna Bhakti
+                        {language === 'mr' ? 'संपूर्ण तारक मंत्र - Suvarna Bhakti' : 'Complete Tarak Mantra - Suvarna Bhakti'}
                       </h3>
                     </div>
                   </div>
@@ -578,7 +1020,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                     <button
                       type="button"
                       onClick={() => tarakFileInputRef.current?.click()}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-amber-300 to-yellow-300 text-orange-950 font-black text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 whitespace-nowrap"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-amber-300 to-yellow-300 text-orange-950 font-black text-xs inline-flex items-center justify-center gap-1.5 text-center leading-tight shadow-sm transition active:scale-95"
                     >
                       <Upload className="w-4 h-4 shrink-0" />
                       <span>{t('saveOfflineFileBtn')}</span>
@@ -593,7 +1035,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                     <button
                       type="button"
                       onClick={() => setTarakYouTubeLoaded(true)}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-200 hover:to-yellow-200 text-orange-950 font-black text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition active:scale-95 whitespace-nowrap"
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-200 hover:to-yellow-200 text-orange-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 text-center leading-tight shadow-md transition active:scale-95"
                     >
                       <Play className="w-4 h-4 fill-current shrink-0" />
                       <span>{t('dataSaverTapToLoad')}</span>
@@ -641,24 +1083,24 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                         type="button"
                         onClick={() => templeSound.playBell(780, 0.6)}
                         className="min-h-[44px] py-2.5 px-3 rounded-xl bg-black/25 hover:bg-black/35 text-amber-200 text-xs font-bold flex items-center gap-1.5 transition border border-amber-300/30 whitespace-nowrap"
-                        title="घंटानाद वाजवा"
+                        title={language === 'mr' ? 'घंटानाद वाजवा' : 'Ring Bell'}
                       >
                         <Volume2 className="w-4 h-4" />
-                        <span className="hidden sm:inline">घंटानाद</span>
+                        <span className="hidden sm:inline">{language === 'mr' ? 'घंटानाद' : 'Bell'}</span>
                       </button>
                     </div>
                   </>
                 )}
 
                 {/* Quick Offline Vault Save Strip — balanced 2-column non-wrapping buttons */}
-                <div className={`grid gap-2 pt-0.5 ${onOpenOfflineVault ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                <div className={`grid gap-2 pt-0.5 ${onOpenOfflineVault ? 'grid-cols-1 xs:grid-cols-2' : 'grid-cols-1'}`}>
                   <button
                     type="button"
                     onClick={() => tarakFileInputRef.current?.click()}
-                    className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/25 hover:bg-black/35 border border-amber-300/35 text-amber-100 text-[11px] font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap min-w-0"
+                    className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/25 hover:bg-black/35 border border-amber-300/35 text-amber-100 text-[11px] font-bold flex items-center justify-center gap-1.5 text-center leading-tight transition min-w-0"
                   >
                     <Upload className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
+                    <span>
                       {hasOffline
                         ? language === 'mr'
                           ? 'ऑफलाईन फाईल बदला'
@@ -671,10 +1113,10 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
                     <button
                       type="button"
                       onClick={onOpenOfflineVault}
-                      className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/20 hover:bg-black/35 border border-amber-300/25 text-amber-100 text-[11px] font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap min-w-0"
+                      className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/20 hover:bg-black/35 border border-amber-300/25 text-amber-100 text-[11px] font-bold flex items-center justify-center gap-1.5 text-center leading-tight transition min-w-0"
                     >
                       <HardDrive className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{t('openOfflineVaultBtn')}</span>
+                      <span>{t('openOfflineVaultBtn')}</span>
                     </button>
                   )}
                 </div>
@@ -696,7 +1138,8 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({ onOpenOfflineVault
           </div>
         </div>
       )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

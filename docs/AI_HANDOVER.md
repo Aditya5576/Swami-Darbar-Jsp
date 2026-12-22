@@ -1,18 +1,28 @@
 # AI Handover & Change Control
 
-## 1. Current Baseline Status (Verified Master Prompt 010 / M02.03)
+## 1. Current Baseline Status (Verified M04.01-R4)
 - **Release:** `2.6.0` (`src/data/releaseNotes.ts:28`) | **Primary Platform:** Google AI Studio (development, native GitHub sync, publishing; Codex/Antigravity only when explicitly justified & approved)
-- **Workspace Checks (Verified 2026-12-16 post-M02.03, exit codes `0`):**
+- **Workspace Checks (Verified 2026-12-20 post-M04.01-R4, exit codes `0`):**
   - `npm run lint` (`tsc --noEmit`): **PASS** (`0` errors)
-  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`71/71` tests, `19` suites; verified across `Pacific/Auckland`, `UTC`, `America/Los_Angeles`, `Asia/Kolkata`)
-  - `npm run build` (`vite build` v8.3.5 + `PWA v2.0.0 generateSW`): **PASS** (`1714` modules in `1.24s`, `0` warnings, `dist/sw.js` + `dist/manifest.webmanifest` `theme_color: #7c2d12`, `44` precache entries / `4970.42 KiB`, `dist/` `5,282,005 B` / `5.04 MiB`)
-- **GitHub Synchronization History & Pending Gate (Independently Verified):**
-  - `M01.04`: `9e04cb49e9f52c7d62df90e8ad58b80c92f9a130`; `M02.01`: `2f921041d9122b5ed1c525acd5d562505f6f479f`; `M02.02–M02.02-R2`: `6f3b0d73c64d17c6808af89a2cbfe96f0b6e634d` (confirmed remote `main` HEAD). **Master Prompt 010 (`M02.03`) GitHub synchronization remains pending owner review.** *(`.git` absent locally: `NO_GIT_REPO`.)*
-- **Flagged File (`src/components/StotraSangrahView.tsx`):** Verified unchanged (`801` lines, SHA-256 `67f9bc779df51edad95340f81b7649b5f701234c3b3c36c4d3a15d1c69a44398`); prior pre-M00.02 session edit origin remains **UNVERIFIED**.
-- **M02.03 / Master Prompt 010 Status (2026-12-16):** **COMPLETE (Pending Owner Review & Sync).** Verified sync hygiene (`NO_GIT_REPO`, `.gitignore`, `.env.example`, `.aistudio/private-archive/`), anchored calendar current-day & video publish dates to `Asia/Kolkata` (`getIndiaCivilDateParts`) and fixed multi-year DST civil date math (`calendarMultiYear.ts`), fixed online stale-cache refresh with offline fallback (`prepareOfflineSevaApp`, `notifyServiceWorkerPrecache`, `server.ts` `no-cache` for `registerSW.js` & `manifest.webmanifest`), and verified M02.02-R2 backup safety with synthetic Marathi/fingerprint/isolation regression tests.
+  - `npm run test` (`tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts`): **PASS** (`83/83` tests, `21` suites)
+  - `NODE_ENV=production npm run build` (`vite build` + `PWA v2.0.0 generateSW`): **PASS** (`1.49s`, `0` warnings, `51` precache entries / `6001.05 KiB`, `0` `ocr/` or raw upload entries in `dist/sw.js`, `CLEAN: 0 leaks` for `TEST QR` / `dev-test-qr` / `Select Local TEST QR` / `swami-template-` / `Template_26adbcfc` / `upi://` / `jsxDEV` / `dev-private-qr` in `dist/assets/` & `dist/index.html`)
+- **Dev Preview & OCR Updates (`R1`–`R4`):** Two-pass contrast-normalized + fallback OCR preprocessing (`donationOcrEngine.ts`) and strengthened BHIM/PhonePe/GPay/Paytm parser (`donationOcrParser.ts`) keeping strict safety rejections (never retries `failed_or_pending`/`ambiguous_amount`). Kendra and Nitya Seva both use balanced `grid-cols-2` home grids with full-width final banners and BottomNav reset events. Enhanced 108 Japa Mala preserves existing keys (`swami_current_japa_count`, `swami_total_malas`) with ref-backed instant counting, independent vibration/bell toggles, and safe Undo incl. accidental 108th chant rollback. *(Note: gitignored `.aistudio/private-archive/` reference copies are not present after container restore; runtime `public/assets/donation/swami-original-*.jpg` files are intact.)*
+- **GitHub Synchronization History & Pending Gate:**
+  - `M01.04`: `9e04cb49` | `M02.01`: `2f921041` | `M02.02–R2`: `6f3b0d73` | `M02.03`: `cee2ee98764ef167ab91ebb4af9ad578bc85d961` (baseline confirmed). **`M04.01` / `R1`–`R4` GitHub synchronization remains pending owner review.** *(`.git` absent locally: `NO_GIT_REPO`.)*
+- **Protected & Extracted Asset Hashes (Verified 2026-12-20):**
+  - `src/components/StotraSangrahView.tsx`: `67f9bc779df51edad95340f81b7649b5f701234c3b3c36c4d3a15d1c69a44398` (unchanged)
+  - `src/data/calendar2026Data.ts`: `a983d536b97ebcdc450fce6cc9301d8a4c89591a37c0f2e521d040e31f2dd045` (unchanged)
+  - `src/data/dattaJayanti2026.ts`: `601f1fcd1742fbbbf85340f0f73830529529a0e7270f505a769d1600b4ad7917` (unchanged)
+  - `src/data/releaseNotes.ts`: `1c283c6e057cffad65b7deef6ac15223b55d5300779c6404ce28d86c99c412f8` (unchanged)
+  - `public/assets/donation/swami-original-portrait.jpg`: `5cab906e9a6e610511bde7f004b8bd68252cdaac44f08742141522b36a4ff249` (`361,769 B`, `820×1460` unedited crop from separately attached original photo)
+  - `public/assets/donation/swami-original-watermark.jpg`: `2cd4ecfedf20a751e678554c4b58706fc9e52288bbc6860375ce593940ddaaee` (`99,178 B`, `520×604` unedited central watermark crop from original photo)
+  - Archived privately outside `public/`: `.aistudio/private-archive/swami-original-photo.jpeg`, `.aistudio/private-archive/donation-template-ref.png`. Obsolete template crops deleted.
+- **Pending External Owner Inputs & Separate Security Advisories:**
+  - Standalone **Krupasindhu Abhyasika poster image file** was **not attached** in workspace/prompt (drop at `public/assets/abhyasika/krupasindhu-poster.jpg`; view shows a single clean non-duplicated card until uploaded).
+  - Official **Darbar Donation QR & beneficiary details** (production donation workflow remains completely blocked until supplied & confirmed).
+  - Pre-existing `bun audit` advisories noted in M04.01 (`12` reported, incl. `vite@8.3.5` & `@google/genai -> ws@8.22.0`); left untouched pending owner approval.
 - **Unverified Outside This Container (`UNVERIFIED`):**
-  - Headless/desktop browser runtime (live `/api/*` scrapes, interactive SW updates, Cache Storage, file upload/download dialogs).
-  - Real-device iOS Safari standalone PWA & Android Chrome runtime behavior (Safari ITP/storage eviction, `blob:` playback).
+  - Headless/desktop browser runtime, live screenshots at `375px`/`768px`/`1440px`, sample generated PDF visual print inspection, live `tesseract.js` OCR run on real screenshots, and physical iOS/Android runtime checks (`NO_BROWSER_BINARIES` in container).
   - Live deployed production app vs this workspace `dist/`.
 
 ## 2. High-Risk Blast Radius Areas

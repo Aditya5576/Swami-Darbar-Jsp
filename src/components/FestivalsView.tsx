@@ -152,14 +152,14 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
                   : `सण, उत्सव, व्रत व पंचांग ${activeYear}`}
               </span>
             </h2>
-            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug truncate">
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug line-clamp-2">
               {t('festivalsSubtitle')}
             </p>
           </div>
         </div>
 
-        {/* Filter Pills - Smooth horizontal scrolling without occupying half the screen */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+        {/* Filter Pills - Smooth horizontal scroll on mobile, wrapped row on desktop */}
+        <div className="flex items-center lg:flex-wrap gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
           {[
             { id: 'all', label: t('allFestivals') },
             { id: 'swami', label: t('swamiSpecialFilter') },
@@ -194,7 +194,7 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
             <div className="min-w-0 flex-1">
               <h3 className="text-sm sm:text-base font-black text-rose-950 flex items-center gap-1.5 leading-snug">
                 <Flame className="w-4 h-4 text-rose-700 shrink-0" />
-                <span className="truncate">
+                <span className="leading-snug">
                   {language === 'mr'
                     ? DATTA_JAYANTI_2026_INFO.utsavTitleMr
                     : DATTA_JAYANTI_2026_INFO.utsavTitleEn}
@@ -227,7 +227,7 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
           </div>
 
           {/* Crisp Interactive 9-Day Schedule Rows */}
-          <div className="divide-y divide-rose-100 rounded-2xl bg-white border border-rose-200/80 overflow-hidden">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-px bg-rose-100 rounded-2xl border border-rose-200/80 overflow-hidden">
             {DATTA_JAYANTI_2026_DAYS.map((entry) => {
               const targetDay = dec2026ByDay.get(entry.dayOfMonth);
               return (
@@ -235,8 +235,8 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
                   key={entry.date}
                   type="button"
                   onClick={() => targetDay && onSelectDay(targetDay)}
-                  className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors hover:bg-rose-50/60 active:bg-rose-100/50 ${
-                    entry.isMainJayanti ? 'bg-amber-50/80' : ''
+                  className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors hover:bg-rose-50/70 active:bg-rose-100/50 ${
+                    entry.isMainJayanti ? 'bg-amber-50/90 lg:col-span-2' : 'bg-white'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -285,9 +285,9 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
       )}
 
       {/* Events List */}
-      <div className="space-y-2">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
         {filteredDays.length === 0 ? (
-          <div className="rounded-2xl bg-white p-6 text-center text-xs text-slate-500 border border-orange-100">
+          <div className="lg:col-span-2 rounded-2xl bg-white p-6 text-center text-xs text-slate-500 border border-orange-100">
             {t('noFestivalsFound')}
           </div>
         ) : (
@@ -314,23 +314,23 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
 
                 {/* Details Column */}
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between flex-nowrap gap-1.5 min-w-0">
-                    <span className="text-[11px] text-slate-600 font-medium leading-snug truncate whitespace-nowrap min-w-0">
-                      {day.tithi} ({day.paksha} {t('paksha')}) • {day.nakshatra}
+                  <div className="flex items-start justify-between flex-wrap gap-x-2 gap-y-1 min-w-0">
+                    <span className="text-[11px] text-slate-600 font-medium leading-snug min-w-0">
+                      {day.tithi} ({language === 'en' ? (day.paksha === 'शुक्ल' ? 'Shukla' : 'Krishna') : day.paksha} {t('paksha')}) • {day.nakshatra}
                     </span>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center flex-wrap gap-1 shrink-0">
                       {day.isSwamiSpecial && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-orange-600 text-white text-[8px] font-black shrink-0 whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded-full bg-orange-600 text-white text-[9px] font-black shrink-0 whitespace-nowrap">
                           {language === 'mr' ? 'स्वामी विशेष' : 'Swami Special'}
                         </span>
                       )}
                       {day.isEkadashi && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-purple-600 text-white text-[8px] font-black shrink-0 whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded-full bg-purple-600 text-white text-[9px] font-black shrink-0 whitespace-nowrap">
                           {language === 'mr' ? 'एकादशी' : 'Ekadashi'}
                         </span>
                       )}
                       {day.isSankashti && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[8px] font-black shrink-0 whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-black shrink-0 whitespace-nowrap">
                           {language === 'mr' ? 'संकष्टी' : 'Sankashti'}
                         </span>
                       )}

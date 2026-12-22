@@ -22,16 +22,12 @@ import {
 } from './data/releaseNotes';
 import { MapPin, ChevronRight } from 'lucide-react';
 import { GURUPITH_INFO } from './data/calendar2026Data';
+import { OFFICIAL_DARBAR_INSTAGRAM_URL } from './data/kendraSocialServicesData';
 import { PERSONAL_DATA_RESTORED_EVENT } from './utils/personalBackup';
+import { useBackLayer } from './utils/navigationStack';
 
-// Tab index order drives crisp directional slide+fade transitions between tabs
-const TAB_ORDER: Record<MainTabType, number> = {
-  calendar: 0,
-  festivals: 1,
-  saramrut: 2,
-  nitya_seva: 3,
-  muhurat_info: 4,
-};
+// Subtle fade transition keeps every tab switch calm and stable (no horizontal bounce)
+const NAV_TRANSITION_CLASS = 'nav-transition-fade';
 
 // Reusable chunk loaders enable zero-spinner intent prefetch on touch/hover and smart idle warm-up
 const loadFestivalsView = () => import('./components/FestivalsView');
@@ -106,7 +102,6 @@ function TabLoadingFallback({ language }: { language: 'mr' | 'en' }) {
 function AppContent() {
   const { language, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<MainTabType>('calendar');
-  const [navDirection, setNavDirection] = useState<'forward' | 'backward' | 'fade'>('fade');
   const [showSplash, setShowSplash] = useState(true);
 
   // Automatic today date detection: dynamically opens today's year, month & date
@@ -121,6 +116,7 @@ function AppContent() {
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
   const [storageRevision, setStorageRevision] = useState(0);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const calendarScrollTopRef = useRef(0);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -154,20 +150,42 @@ function AppContent() {
         }
       }
       if (nextTab === activeTab) {
+        if (nextTab === 'muhurat_info' && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('swami-kendra-reset-home'));
+        }
+        if (nextTab === 'nitya_seva' && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('swami-nitya-seva-reset-home'));
+        }
         scrollAppToTop('smooth');
         return;
       }
-      const nextDirection =
-        TAB_ORDER[nextTab] >= TAB_ORDER[activeTab] ? 'forward' : 'backward';
+      if (activeTab === 'calendar' && scrollContainerRef.current) {
+        calendarScrollTopRef.current = scrollContainerRef.current.scrollTop;
+      }
       prefetchTabChunk(nextTab);
+      const restoreCalendarScroll = nextTab === 'calendar' ? calendarScrollTopRef.current : 0;
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = restoreCalendarScroll;
+      }
       startTransition(() => {
-        setNavDirection(nextDirection);
         setActiveTab(nextTab);
       });
-      scrollAppToTop('auto');
+      if (nextTab === 'calendar' && restoreCalendarScroll > 0 && typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          if (scrollContainerRef.current) {
+            scrollContainerRef.current.scrollTop = restoreCalendarScroll;
+          }
+        });
+      }
     },
     [activeTab, scrollAppToTop]
   );
+
+  // Secondary main tabs return to Calendar on browser / Android system Back;
+  // Calendar itself leaves the Back stack empty so the app exits normally.
+  useBackLayer(activeTab !== 'calendar', 'main-tab', 'tab', () => {
+    handleTabChange('calendar');
+  });
 
   // Guard against iOS Safari / standalone PWA outer-viewport scroll drift when virtual keyboard opens/closes
   useEffect(() => {
@@ -316,12 +334,7 @@ function AppContent() {
     return language === 'mr' ? `आजची तिथी: ${d.tithi} (${d.paksha} पक्ष)${est}` : `Today's Tithi: ${d.tithi}${est}`;
   })();
 
-  const navTransitionClass =
-    navDirection === 'forward'
-      ? 'nav-transition-forward'
-      : navDirection === 'backward'
-      ? 'nav-transition-backward'
-      : 'nav-transition-fade';
+  const navTransitionClass = NAV_TRANSITION_CLASS;
 
   return (
     <div
@@ -344,7 +357,7 @@ function AppContent() {
         ref={scrollContainerRef}
         className="app-scroll-container flex-1 min-h-0 overflow-y-auto overflow-x-clip w-full"
       >
-        <div className="max-w-xl mx-auto w-full pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-4 pt-2.5 sm:pt-4 pb-[max(1.75rem,calc(var(--app-bottom-nav-height,4.5rem)*0.3))]">
+        <div className="max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto w-full pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-4 lg:px-6 pt-2.5 sm:pt-4 pb-[max(1.75rem,calc(var(--app-bottom-nav-height,4.5rem)*0.3))]">
           {/* Directional GPU-composited Tab Transition Container */}
           <div key={activeTab} className={navTransitionClass}>
           {/* Dynamic Today's Special Alert Banner */}
@@ -424,65 +437,65 @@ function AppContent() {
 
             {activeTab === 'muhurat_info' && <MuhuratAndSevaMargView />}
           </Suspense>
-        </div>
+          </div>
 
-        {/* Clean, Devotional Spiritual Footer */}
-        <footer className="mt-8 pt-4 pb-2 border-t border-orange-200/55 text-center space-y-2">
-          <p className="text-xs font-bold text-orange-950/80 leading-relaxed max-w-md mx-auto px-2">
-            {t('footerJaighosh')}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-amber-800 font-semibold text-center">
-            <span className="font-bold">
-              {language === 'mr'
-                ? 'श्री स्वामी समर्थ सेवा दरबार, जयसिंगपूर'
-                : 'Shree Swami Samarth Seva Darbar, Jaysingpur'}
-            </span>
-            <span className="hidden sm:inline">•</span>
-            <a
-              href={GURUPITH_INFO.mapShareUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-orange-700 hover:text-orange-900 underline inline-flex items-center gap-1 font-bold whitespace-nowrap"
-            >
-              <MapPin className="w-3 h-3 text-red-600 shrink-0" />
-              <span>{language === 'mr' ? 'मंदिर स्थान (Google Maps)' : 'Temple Location'}</span>
-            </a>
-            <span>•</span>
-            <a
-              href={GURUPITH_INFO.instagramUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-rose-700 hover:text-rose-900 underline inline-flex items-center gap-1 font-bold whitespace-nowrap"
-            >
-              <svg
-                className="w-3 h-3 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
+          {/* Compact Stationary Devotional Footer (outside keyed tab transition so it never jumps) */}
+          <footer className="mt-4 pt-2.5 pb-1 border-t border-orange-200/60 text-center space-y-1">
+            <p className="text-[11px] font-bold text-orange-950/80 leading-snug max-w-lg mx-auto px-1">
+              {t('footerJaighosh')}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10.5px] sm:text-[11px] text-amber-800 font-semibold leading-snug px-1">
+              <span className="font-bold text-orange-900">
+                {language === 'mr'
+                  ? 'श्री स्वामी समर्थ सेवा दरबार, जयसिंगपूर'
+                  : 'Shree Swami Samarth Seva Darbar, Jaysingpur'}
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline text-orange-300">·</span>
+              <a
+                href={GURUPITH_INFO.mapShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-orange-700 hover:text-orange-900 underline underline-offset-2 inline-flex items-center gap-1 font-bold whitespace-nowrap py-0.5"
               >
-                <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-                <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-                <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-              </svg>
-              <span>Instagram</span>
-            </a>
-          </div>
-          <div className="flex flex-col sm:flex-row items-center justify-center flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-slate-400 px-2 max-w-full">
-            <span className="break-words text-center leading-snug max-w-full">{t('footerEdition')}</span>
-            <span aria-hidden="true" className="hidden sm:inline">·</span>
-            <button
-              type="button"
-              onClick={() => setIsWhatsNewOpen(true)}
-              className="text-orange-700 hover:text-orange-900 font-bold underline py-1 px-1 cursor-pointer tabular-nums whitespace-nowrap"
-            >
-              {t('whatsNewFooterLink')} (v{LATEST_RELEASE.version})
-            </button>
-          </div>
-        </footer>
+                <MapPin className="w-3 h-3 text-red-600 shrink-0" aria-hidden="true" />
+                <span>{language === 'mr' ? 'मंदिर स्थान (Google Maps)' : 'Temple Location'}</span>
+              </a>
+              <span aria-hidden="true" className="text-orange-300">·</span>
+              <a
+                href={OFFICIAL_DARBAR_INSTAGRAM_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-rose-700 hover:text-rose-900 underline underline-offset-2 inline-flex items-center gap-1 font-bold whitespace-nowrap py-0.5"
+              >
+                <svg
+                  className="w-3 h-3 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                  <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                  <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                </svg>
+                <span>Instagram</span>
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0 text-[10px] text-slate-500 leading-tight px-1">
+              <span>{t('footerEdition')}</span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={() => setIsWhatsNewOpen(true)}
+                className="text-orange-700 hover:text-orange-900 font-bold underline underline-offset-2 cursor-pointer tabular-nums whitespace-nowrap py-0.5"
+              >
+                {t('whatsNewFooterLink')} (v{LATEST_RELEASE.version})
+              </button>
+            </div>
+          </footer>
         </div>
       </main>
 
