@@ -247,6 +247,19 @@ const STRONG_PAYMENT_CONTEXT_RE =
 const NON_PAYMENT_CURRENCY_NOISE_RE =
   /\b(?:upi\s+ref|utr|rrn|ref\s*no|transaction\s*id|txn\s*id|google\s+transaction|account|a\/c|ifsc|mobile|phone|card|order\s*id)\b/i;
 
+const HERO_ACTION_PILL_RE =
+  /^(?:pay\s+again|split\s+expense|view\s+split\s+request|split\s+request|share\s+receipt|send\s+again|repeat|पुन्हा\s+पैसे\s+पाठवा)$/i;
+
+const HERO_CONFIRMATION_STATUS_RE =
+  /\b(?:completed|payment\s+completed|payment\s+successful|paid\s+successfully|transaction\s+successful)\b|(?:पूर्ण\s+झाले|यशस्वी)/i;
+
+// International country-code / masked phone contact lines (e.g. "+91 ••••• •4321",
+// "+91 aaaaa £4321", "+44 bbbb +4321", "+91 cccc 24321", "+91 98765 43210").
+const PHONE_OR_MASKED_CONTACT_LINE_RE =
+  /^\s*\+\s*\d{1,3}(?:[\s\-]+(?:\(?\d{2,5}\)?|[•*·xX.\-_~']{2,}|[A-Za-z]{2,10})){1,3}[\s\-]+(?:[^\s\d]{0,2}\d{4,10})\s*$|^\s*\+\s*\d{1,3}[\s\-]+\d{6,12}\s*$|^\s*(?:\d{2,4}\s+)?[•*·xX]{4,}[\s\-]*[^\s\d]{0,2}\d{4}\s*$/;
+
+const EXPLICIT_CURRENCY_TOKEN_RE = /(?:₹|\u20B9|\brs\.?|\binr\b|रुपये|रु\.?)/i;
+
 const RUPEE_CONFUSABLE_LEADING_DIGITS = new Set(['2', '3', '5', '6', '7', '8']);
 
 function parseNumericAmount(rawNum: string): number | null {
@@ -321,11 +334,15 @@ function extractAmountCandidates(lines: string[]): AmountCandidate[] {
     if (!line || EXCLUDED_AMOUNT_LINE_RE.test(line)) continue;
     // Skip lines that look like timestamps only (e.g., 08:42 PM or 08 : 42 PM)
     if (/^\d{1,2}\s*[:.]\s*\d{2}(?:\s*:\s*\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?$/i.test(line)) continue;
-    if (NON_PAYMENT_CURRENCY_NOISE_RE.test(line) && !/[₹\u20B9]|rs\.?|inr|रुपये|रु\.?/i.test(line)) continue;
+    // Skip phone numbers, country prefixes and masked contact lines (e.g. "+91 ••••• •4321")
+    if (PHONE_OR_MASKED_CONTACT_LINE_RE.test(line) && !EXPLICIT_CURRENCY_TOKEN_RE.test(line)) continue;
+    if (NON_PAYMENT_CURRENCY_NOISE_RE.test(line) && !EXPLICIT_CURRENCY_TOKEN_RE.test(line)) continue;
 
     const prev1 = i > 0 ? lines[i - 1] : '';
     const prev2 = i > 1 ? lines[i - 2] : '';
     const next1 = i + 1 < lines.length ? lines[i + 1] : '';
+    const next2 = i + 2 < lines.length ? lines[i + 2] : '';
+    const next3 = i + 3 < lines.length ? lines[i + 3] : '';
     const contextMatch = STRONG_PAYMENT_CONTEXT_RE.test(line);
     const neighborContext =
       (!EXCLUDED_AMOUNT_LINE_RE.test(prev1) && STRONG_PAYMENT_CONTEXT_RE.test(prev1)) ||
@@ -336,6 +353,21 @@ function extractAmountCandidates(lines: string[]): AmountCandidate[] {
         /\b(?:payment\s+successful|paid\s+successfully|transaction\s+successful|completed|money\s+sent|money\s+received|received|paid\s+to|sent\s+to|amount)\b|(?:यशस्वी|पाठवले|प्राप्त\s+झाले|रक्कम)/i.test(
           prev2
         ));
+    // Centered hero amount slot (e.g. Google Pay) where an action pill ("Pay again"),
+    // short icon/badge text, or date/time line sits between the hero amount and "Completed".
+    const hasFollowingHeroConfirm = [next1, next2, next3].some(
+      ln => Boolean(ln) && !EXCLUDED_AMOUNT_LINE_RE.test(ln) && HERO_CONFIRMATION_STATUS_RE.test(ln)
+    );
+    const hasInterveningExcluded = [next1, next2].some(
+      ln => Boolean(ln) && EXCLUDED_AMOUNT_LINE_RE.test(ln)
+    );
+    const next1IsHeroLead =
+      HERO_ACTION_PILL_RE.test(next1) ||
+      /^to(?:\s|[:\-])/i.test(prev1) ||
+      Boolean(next1 && extractDateFromLine(next1) && extractTimeFromLine(next1)) ||
+      (next1.length > 0 && next1.length <= 16 && !/\d/.test(next1) && !EXCLUDED_AMOUNT_LINE_RE.test(next1));
+    const isGooglePayHeroSlot =
+      !hasInterveningExcluded && hasFollowingHeroConfirm && next1IsHeroLead;
 
     // Normalize minor OCR spacing inside decimal values (e.g. "1,000 . 00" -> "1,000.00")
     const normalizedLine = line
@@ -397,11 +429,11 @@ function extractAmountCandidates(lines: string[]): AmountCandidate[] {
     }
     if (foundLabeled) continue;
 
-    // 3. Common Tesseract misreads of the Rupee glyph (₹ -> ?, ¥, €, £, <, >, =, ~, §, ¢, *, +, R, F, t, f, Z, E, X, x, ई, र)
+    // 3. Common Tesseract misreads of the Rupee glyph (₹ -> ?, ¥, €, £, <, >, =, ~, §, ¢, *, +, R, F, t, f, T, Z, E, X, x, ई, र)
     //    on a standalone amount line OR at the start of a row with trailing badge/icon text (e.g. "F200 (v] & People /", "3200 © & People").
     //    ALWAYS marked `explicitCurrency: false` & `needsGlyphVerification: true` so pixel geometry MUST prove ₹.
     const misreadGlyphMatch = normalizedLine.match(
-      /^\s*(?:[?¥€£<>=~§¢*+]|(?<![A-Za-z])[RFtfZEXxईर](?=\s|\d))\s*([\d,]{1,9}(?:\.\d{1,2})?)(?:\s*\/-)?\s*$/
+      /^\s*(?:[?¥€£<>=~§¢*+]|(?<![A-Za-z])[RFtfTZEXxईर](?=\s|\d))\s*([\d,]{1,9}(?:\.\d{1,2})?)(?:\s*\/-)?\s*$/
     );
     if (misreadGlyphMatch && misreadGlyphMatch[1]) {
       const rawToken = misreadGlyphMatch[1];
@@ -409,10 +441,10 @@ function extractAmountCandidates(lines: string[]): AmountCandidate[] {
       const val = parseNumericAmount(rawToken);
       if (val !== null && !isLikelyYearOrPhoneOrNoise(rawToken, val)) {
         const looksFormatted = rawToken.includes('.') || rawToken.includes(',') || /\/-\s*$/.test(normalizedLine);
-        if (looksFormatted || nearContext) {
+        if (looksFormatted || nearContext || isGooglePayHeroSlot) {
           upsert({
             value: val,
-            score: nearContext ? 6 : 4,
+            score: nearContext || isGooglePayHeroSlot ? 6 : 4,
             explicitCurrency: false,
             needsGlyphVerification: true,
             rawLine: line,
@@ -423,18 +455,21 @@ function extractAmountCandidates(lines: string[]): AmountCandidate[] {
     }
 
     // 3b. Hero amount at the start of a row alongside a checkmark icon / action pill (common on Navi, GPay, PhonePe, Paytm).
-    //     Requires payment context within 4 lines above (tolerating nav/HELP icon & date rows) and trailing non-numeric UI text,
+    //     Requires payment context within 4 lines above/below (tolerating nav/HELP icon, action pill & date rows) and trailing non-numeric UI text,
     //     and ALWAYS sets `requiresPixelProof: true` so pixel ₹ geometry MUST confirm it before `ready`.
     const hasHeroHeaderContext =
       nearContext ||
+      isGooglePayHeroSlot ||
       lines
-        .slice(Math.max(0, i - 4), Math.min(lines.length, i + 2))
+        .slice(Math.max(0, i - 4), Math.min(lines.length, i + 4))
         .some(ln => !EXCLUDED_AMOUNT_LINE_RE.test(ln) && STRONG_PAYMENT_CONTEXT_RE.test(ln));
     if (hasHeroHeaderContext) {
       const looksLikeDateOrClockRow =
         /\b\d{1,2}:\d{2}\b/.test(normalizedLine) ||
         /^\s*\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/i.test(normalizedLine);
-      const rowHeroMatch = looksLikeDateOrClockRow
+      const looksLikeCountryCodeMaskRow =
+        /^\s*\+\s*\d{1,2}\s+(?:[•*·]{2,}|[a-z]{3,})/i.test(normalizedLine) && !STRONG_PAYMENT_CONTEXT_RE.test(normalizedLine);
+      const rowHeroMatch = looksLikeDateOrClockRow || looksLikeCountryCodeMaskRow
         ? null
         : normalizedLine.match(
             /^\s*(?:[?¥€£<>=~§¢*+]|(?<![A-Za-z])[RFtfZEXx235678ईर](?=\s|\d))\s*([\d,]{1,9}(?:\.\d{1,2})?)(?:\s*\/-)?\s+(?!(?:[aApP]\.?[mM]\.?|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|min|mins|sec|hr|hrs|days?|km|hrs?)\b)(?=[^\d\s])/i
@@ -476,7 +511,7 @@ function extractAmountCandidates(lines: string[]): AmountCandidate[] {
           RUPEE_CONFUSABLE_LEADING_DIGITS.has(compactInt[0] ?? '') &&
           (rawToken.includes(',') || hasDecimalPaise);
 
-        if (neighborContext) {
+        if (neighborContext || isGooglePayHeroSlot) {
           upsert({
             value: val,
             score: hasDecimalPaise ? 5 : 4,
@@ -821,7 +856,7 @@ function extractBeneficiaryName(lines: string[]): string | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const m = line.match(
-      /^(?:paid\s+to|sent\s+to|transfer(?:red)?\s+to|received\s+from|credited\s+by|payee|beneficiary|to|प्राप्तकर्ता)\s*[:\-]?\s*(.+)$/i
+      /^(?:paid\s+to|sent\s+to|transfer(?:red)?\s+to|received\s+from|credited\s+by|payee|beneficiary|to|प्राप्तकर्ता)(?:[:\-]\s*|\s+)(.+)$/i
     );
     if (m && m[1]) {
       const cleaned = sanitizeUntrustedText(m[1], 80);

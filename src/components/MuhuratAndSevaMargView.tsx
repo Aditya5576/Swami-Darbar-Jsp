@@ -44,6 +44,7 @@ export type KendraTabId = KendraViewId;
 
 export interface MuhuratAndSevaMargViewProps {
   initialTab?: KendraTabId;
+  onInitialTabConsumed?: () => void;
 }
 
 function resolveInitialView(initialTab?: KendraTabId): KendraViewId {
@@ -64,6 +65,7 @@ function resolveInitialView(initialTab?: KendraTabId): KendraViewId {
 
 export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
   initialTab = 'home',
+  onInitialTabConsumed,
 }) => {
   const { language, t } = useLanguage();
   const [activeView, setActiveView] = useState<KendraViewId>(() => resolveInitialView(initialTab));
@@ -108,16 +110,32 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
 
   useBackLayer(activeView !== 'home', 'kendra-subview', 'subview', closeView);
 
+  // Consume one-shot initialTab after mount so returning later lands cleanly on Kendra home.
+  useEffect(() => {
+    if (initialTab && initialTab !== 'home') {
+      onInitialTabConsumed?.();
+    }
+  }, [initialTab, onInitialTabConsumed]);
+
   // Re-tapping the active Kendra bottom-nav button returns cleanly to the 8-service 2-column home screen.
+  // Also allow direct navigation to the official Donation QR section when already mounted.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleResetHome = () => {
       setActiveView('home');
       scrollKendraTop();
     };
+    const handleOpenDonation = () => {
+      setActiveView('donation');
+      scrollKendraTop();
+    };
     window.addEventListener('swami-kendra-reset-home', handleResetHome);
-    return () => window.removeEventListener('swami-kendra-reset-home', handleResetHome);
-  }, []);
+    window.addEventListener('swami-kendra-open-donation', handleOpenDonation);
+    return () => {
+      window.removeEventListener('swami-kendra-reset-home', handleResetHome);
+      window.removeEventListener('swami-kendra-open-donation', handleOpenDonation);
+    };
+  }, [scrollKendraTop]);
 
   const handleCopyAddress = () => {
     const primaryContact = DARBAR_ACK_CONSTANTS.contacts[0];

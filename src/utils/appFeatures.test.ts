@@ -139,6 +139,12 @@ import { SwamiVideosView } from '../components/SwamiVideosView';
 import { MuhuratAndSevaMargView } from '../components/MuhuratAndSevaMargView';
 import { DonationView } from '../components/kendra/DonationView';
 import { KrupasindhuAbhyasikaView } from '../components/kendra/KrupasindhuAbhyasikaView';
+import { MonthlySevaReminderModal } from '../components/MonthlySevaReminderModal';
+import {
+  SEVA_CONTRIBUTION_AMOUNT_INR,
+  getMonthlySevaReminder,
+  isLeapYear,
+} from './monthlySevaReminder';
 import { TempleGalleryView } from '../components/TempleGalleryView';
 import {
   ABHYASIKA_INFO,
@@ -171,6 +177,15 @@ import {
   classifyScreenshotThemeFromLumaSamples,
   hasRupeeDoubleBarSignature,
 } from './donationOcrEngine';
+import {
+  DONATION_ACK_DAILY_SEQ_STORAGE_KEY,
+  commitDonationAckNumber,
+  formatDonationAckNumber,
+  formatPaymentDateToDDMMYY,
+  parseDonationAckSequence,
+  peekNextDonationAckNumber,
+  resetInMemoryAckCounterForTests,
+} from './donationAckNumber';
 import { DayDetailsModal } from '../components/DayDetailsModal';
 import { SearchModal } from '../components/SearchModal';
 import { NotificationModal } from '../components/NotificationModal';
@@ -4912,12 +4927,14 @@ describe('M04.01-R6 Context-Aware OCR Gate, Screenshot Comparison, Japa Bell Rem
     assert.equal(classifyScreenshotThemeFromLumaSamples([230, 235, 240, 245, 250, 30]), 'light');
   });
 
-  it('wires side-by-side screenshot comparison, zoom modal, and dev-only diagnostics in DonationView', () => {
+  it('wires side-by-side screenshot comparison and zoom modal with temporary OCR diagnostics removed', () => {
     const src = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
     assert.ok(src.includes('Original Screenshot') && src.includes('मूळ स्क्रीनशॉट'));
     assert.ok(src.includes('showScreenshotModal') && src.includes('screenshotDialogRef'));
-    assert.ok(src.includes('describeOcrRejectionReason'));
-    assert.ok(src.includes('IS_DEV_BUILD && ocrResult && ocrResult.status !== \'ready\''));
+    assert.ok(!src.includes('Dev OCR diagnostic'));
+    assert.ok(!src.includes('redacted OCR trace'));
+    assert.ok(!src.includes('onDebugInfo'));
+    assert.ok(!src.includes('ocrDebugInfo'));
   });
 
   it('removes Japa Mala Bell button/sound cleanly (3-control bar) and removes separate Atharvashirsha card from Nitya Seva (6 balanced cards)', () => {
@@ -5107,18 +5124,19 @@ describe('M04.01-R7 Fail-Closed Marathi OCR Safety & M04.02 Saramrut UI Redesign
     assert.equal(hasRupeeDoubleBarSignature(three, w, 0, 0, w, h), false);
   });
 
-  it('wires mandatory fail-closed Marathi safety check, inverted banner scan, and dev diagnostic indicator', () => {
+  it('wires mandatory fail-closed Marathi safety check and inverted banner scan with temporary dev diagnostic removed', () => {
     const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationOcrEngine.ts'), 'utf8');
     assert.ok(engineSrc.includes('runMandatoryMarathiSafetyCheck'));
     assert.ok(engineSrc.includes('buildInvertedBannerCanvas(canvas, 0.36, 0.06)'));
     assert.ok(engineSrc.includes('targetWord?.bbox ?? targetLine.bbox'));
     assert.ok(engineSrc.includes('softPreserve: themeKind === \'dark\''));
-    assert.ok(engineSrc.includes('marathiSafetyChecked'));
+    assert.ok(!engineSrc.includes('marathiSafetyChecked'));
+    assert.ok(!engineSrc.includes('onDebugInfo'));
     assert.ok(engineSrc.includes('evaluateMarathiSafetyPass'));
     assert.ok(engineSrc.includes('clearCanvas(bannerCanvas)'));
 
     const donationViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
-    assert.ok(donationViewSrc.includes('mrSafe:'));
+    assert.ok(!donationViewSrc.includes('mrSafe:'));
   });
 
   it('requires pixel ₹ proof for row-leading hero amounts, trims copy-icon noise on split-line refs, and accepts standalone Received context', () => {
@@ -5957,5 +5975,527 @@ describe('Navigation Audit: LIFO Back stack, deduplication, safe exit & view wir
   });
 });
 
+describe('Master Prompt 038: Google Pay Dark-Mode OCR Compatibility (Synthetic Fixtures)', () => {
+  it('extracts all 4 mandatory fields when Pay again / date separates a centered hero amount from Completed', () => {
+    // 1. Explicit ₹ on Google Pay dark-mode layout
+    const explicitGpay = parseDonationOcrText([
+      'To Synthetic Coffee Shop',
+      'synthetic@okaxis',
+      '₹240',
+      'Pay again',
+      'Completed',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(explicitGpay.status, 'ready');
+    if (explicitGpay.status === 'ready') {
+      assert.equal(explicitGpay.data.amount, 240);
+      assert.equal(explicitGpay.data.upiRef, '123456789012');
+      assert.equal(explicitGpay.data.paymentDate, '14 November 2026');
+      assert.equal(explicitGpay.data.paymentTime, '7:15 PM');
+      assert.equal(explicitGpay.data.beneficiaryName, 'Synthetic Coffee Shop');
+      assert.equal(explicitGpay.amountMeta?.explicitCurrency, true);
+    }
 
+    // 2. Dropped ₹ glyph leaving bare whole-rupee integer above "Pay again" + "Completed"
+    const droppedRupeeGpay = parseDonationOcrText([
+      'To Synthetic Book Store',
+      '240',
+      'Pay again',
+      'Completed',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(droppedRupeeGpay.status, 'ready');
+    if (droppedRupeeGpay.status === 'ready') {
+      assert.equal(droppedRupeeGpay.data.amount, 240);
+      assert.equal(droppedRupeeGpay.data.upiRef, '123456789012');
+      assert.equal(droppedRupeeGpay.data.paymentDate, '14 November 2026');
+      assert.equal(droppedRupeeGpay.data.paymentTime, '7:15 PM');
+      assert.equal(droppedRupeeGpay.amountMeta?.needsGlyphVerification, true);
+    }
+
+    // 3. Misread leading ₹ glyph variants (F / Z / T) above "Pay again" + "Completed"
+    for (const prefix of ['F', 'Z', 'T']) {
+      const misread = parseDonationOcrText([
+        'To Synthetic Tea Stall',
+        `${prefix}240`,
+        'Pay again',
+        'Completed',
+        '14 November 2026, 7:15 pm',
+        'UPI transaction ID',
+        '123456789012',
+      ].join('\n'));
+      assert.equal(misread.status, 'ready', `prefix ${prefix} must extract`);
+      if (misread.status === 'ready') {
+        assert.equal(misread.data.amount, 240);
+        assert.equal(misread.amountMeta?.explicitCurrency, false);
+        assert.equal(misread.amountMeta?.needsGlyphVerification, true);
+      }
+    }
+
+    // 4. Fused ₹ read as digit ("3240") reconciled safely when isolated crop confirms ₹ -> 240
+    const fusedPass = parseDonationOcrText([
+      'To Synthetic Bakery',
+      '3240',
+      'Pay again',
+      'Completed',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(fusedPass.status, 'ready');
+    const cropResolved = reconcileDonationOcrPasses([fusedPass], { value: 240, replacedRawValue: 3240 });
+    assert.equal(cropResolved.status, 'ready');
+    if (cropResolved.status === 'ready') {
+      assert.equal(cropResolved.data.amount, 240);
+      assert.equal(cropResolved.amountMeta?.cropVerifiedCurrency, true);
+    }
+  });
+
+  it('rejects unrelated Google Pay beneficiary for production PDF generation even when OCR succeeds', () => {
+    const unrelatedOcr = parseDonationOcrText([
+      'To Synthetic Coffee Shop',
+      '₹240',
+      'Pay again',
+      'Completed',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(unrelatedOcr.status, 'ready');
+
+    const validation = validateDonorSubmission({
+      donorName: 'Test Devotee',
+      city: 'Jaysingpur',
+      ocrResult: unrelatedOcr,
+      isDevBuild: false,
+      testQrSessionActive: false,
+      officialConfig: DONATION_OFFICIAL_CONFIG,
+    });
+    assert.equal(validation.valid, false);
+    if (!validation.valid) {
+      assert.ok(validation.errors.includes('wrong_beneficiary'));
+    }
+  });
+
+  it('prevents Today/Total false beneficiary matches and keeps strict fail-closed rejection guards', () => {
+    // "Today" / "Total" MUST NOT be extracted as beneficiary name via "to" prefix
+    const nonPayeeWords = parseDonationOcrText([
+      'Payment successful',
+      'Today, 7:15 pm',
+      '14 November 2026',
+      'Total ₹240',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(nonPayeeWords.status, 'ready');
+    if (nonPayeeWords.status === 'ready') {
+      assert.equal(nonPayeeWords.data.beneficiaryName, null);
+    }
+
+    // "Pay again" WITHOUT any Completed/confirmation line must NOT accept a bare integer
+    const unconfirmed = parseDonationOcrText([
+      'Order summary',
+      '240',
+      'Pay again',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(unconfirmed.status, 'unreadable_essential');
+    if (unconfirmed.status === 'unreadable_essential') {
+      assert.ok(unconfirmed.missingFields.includes('amount'));
+    }
+
+    // Excluded line ("Balance") sitting between hero number and Completed must NOT match bare hero slot
+    const excludedIntervening = parseDonationOcrText([
+      '240',
+      'Available Balance',
+      'Completed',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(excludedIntervening.status, 'unreadable_essential');
+
+    // Conflicting amounts across dark-mode passes still fail closed with amount_conflict
+    const passA = parseDonationOcrText([
+      'To Synthetic Store',
+      '₹240',
+      'Pay again',
+      'Completed',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    const passB = parseDonationOcrText([
+      'To Synthetic Store',
+      '₹340',
+      'Pay again',
+      'Completed',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(reconcileDonationOcrPasses([passA, passB]).status, 'amount_conflict');
+
+    // Pending / failed Google Pay dark-mode screenshot still rejected immediately
+    const pendingGpay = parseDonationOcrText([
+      'To Synthetic Store',
+      '₹240',
+      'Payment pending',
+      '14 November 2026, 7:15 pm',
+      'UPI transaction ID',
+      '123456789012',
+    ].join('\n'));
+    assert.equal(pendingGpay.status, 'failed_or_pending');
+  });
+
+  it('wires dark-mode boosted contrast Pass 2, tall hero recovery strip, and adjacent prefix glyph crop box', () => {
+    const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationOcrEngine.ts'), 'utf8');
+    assert.ok(engineSrc.includes('boostContrast: true'));
+    assert.ok(engineSrc.includes('buildInvertedBannerCanvas(canvas, 0.56, 0.14, 155)'));
+    assert.ok(engineSrc.includes('clearCanvas(heroStripCanvas)'));
+    assert.ok(engineSrc.includes('prevWord.bbox.x0'));
+    assert.ok(engineSrc.includes('buildInvertedBannerCanvas(canvas, 0.36, 0.06)'));
+    assert.ok(engineSrc.includes("softPreserve: themeKind === 'dark'"));
+    assert.equal(classifyScreenshotThemeFromLumaSamples([18, 22, 24, 30, 35, 228]), 'dark');
+  });
+
+  it('excludes masked phone prefixes from amount candidates and recovers hero amount across Google Pay multi-pass trace', () => {
+    // Reproduces exact multi-pass dark-mode OCR failure pattern using sanitized synthetic values
+    const p1 = parseDonationOcrText([
+      'To Synthetic Merchant',
+      '+44 aaaaa £4321',
+      'View split request',
+      'Completed',
+      '14 November 2026, 7:15pm',
+      'UPI transaction ID',
+      '111222333444',
+    ].join('\n'));
+    const p2 = parseDonationOcrText([
+      'To Synthetic Merchant',
+      '+44 bbbbb +4321',
+      'View split request',
+      'Completed',
+      '14 November 2026, 7:15pm',
+      'UPI transaction ID',
+      '111222333444',
+    ].join('\n'));
+    const banner = parseDonationOcrText([
+      'To Synthetic Merchant',
+      '+44 cccc 24321',
+      '325',
+    ].join('\n'));
+    const hero = parseDonationOcrText([
+      'To Synthetic Merchant',
+      '+48 dddd +4321',
+      '325',
+      'Completed',
+      '14 November 2026, 7:15pm',
+    ].join('\n'));
+
+    // p1 & p2 must NOT nominate the country code (44) as payment amount
+    assert.equal(p1.status, 'unreadable_essential');
+    if (p1.status === 'unreadable_essential') assert.equal(p1.partial.amount, null);
+    assert.equal(p2.status, 'unreadable_essential');
+    if (p2.status === 'unreadable_essential') assert.equal(p2.partial.amount, null);
+    // banner has no confirmation status -> remains safely unreadable
+    assert.equal(banner.status, 'unreadable_essential');
+    // hero must resolve 325 cleanly without colliding with masked phone prefix (48)
+    assert.equal(hero.status, 'unreadable_essential');
+    if (hero.status === 'unreadable_essential') {
+      assert.equal(hero.partial.amount, 325);
+      assert.deepEqual(hero.missingFields, ['upiRef']);
+    }
+
+    // Reconciled multi-pass result recovers all 4 mandatory fields cleanly
+    const reconciled = reconcileDonationOcrPasses([p1, p2, banner, hero]);
+    assert.equal(reconciled.status, 'ready');
+    if (reconciled.status === 'ready') {
+      assert.equal(reconciled.data.amount, 325);
+      assert.equal(reconciled.data.upiRef, '111222333444');
+      assert.equal(reconciled.data.paymentDate, '14 November 2026');
+      assert.equal(reconciled.data.paymentTime, '7:15 PM');
+      assert.equal(reconciled.data.beneficiaryName, 'Synthetic Merchant');
+    }
+
+    // Unrelated beneficiary must remain strictly blocked from production PDF generation
+    const validation = validateDonorSubmission({
+      donorName: 'Test Devotee',
+      city: 'Jaysingpur',
+      ocrResult: reconciled,
+      isDevBuild: false,
+      testQrSessionActive: false,
+      officialConfig: DONATION_OFFICIAL_CONFIG,
+    });
+    assert.equal(validation.valid, false);
+    if (!validation.valid) {
+      assert.ok(validation.errors.includes('wrong_beneficiary'));
+    }
+
+    // View split request pill also lets hero amount extract directly in single pass
+    const singlePassWithPill = parseDonationOcrText([
+      'To Synthetic Merchant',
+      '+44 ••••• •4321',
+      '325',
+      'View split request',
+      'Completed',
+      '14 November 2026, 7:15pm',
+      'UPI transaction ID',
+      '111222333444',
+    ].join('\n'));
+    assert.equal(singlePassWithPill.status, 'ready');
+    if (singlePassWithPill.status === 'ready') {
+      assert.equal(singlePassWithPill.data.amount, 325);
+    }
+
+    // Genuine row-prefix payment without country-code mask stays untouched (+200 is not a phone line)
+    const nonPhonePlusRow = parseDonationOcrText([
+      'Payment successful',
+      '19 Dec 2026, 11:02 PM',
+      '+200 (v] & People /',
+      'UPI transaction ID',
+      '111222333444',
+    ].join('\n'));
+    assert.equal(nonPhonePlusRow.status, 'ready');
+    if (nonPhonePlusRow.status === 'ready') {
+      assert.equal(nonPhonePlusRow.data.amount, 200);
+      assert.equal(nonPhonePlusRow.amountMeta?.requiresPixelProof, true);
+    }
+  });
+});
+
+describe('Donation Acknowledgement Numbering (SwamiDarbar-DDMMYY-NNNN)', () => {
+  it('parses all OCR payment date formats into DDMMYY and rejects invalid dates without system-date fallback', () => {
+    assert.equal(formatPaymentDateToDDMMYY('8 December 2026'), '081226');
+    assert.equal(formatPaymentDateToDDMMYY('8 Dec 2026'), '081226');
+    assert.equal(formatPaymentDateToDDMMYY('19th Dec 2026'), '191226');
+    assert.equal(formatPaymentDateToDDMMYY('Dec 8, 2026'), '081226');
+    assert.equal(formatPaymentDateToDDMMYY('८ डिसेंबर २०२६'), '081226');
+    assert.equal(formatPaymentDateToDDMMYY('08/12/2026'), '081226');
+    assert.equal(formatPaymentDateToDDMMYY('2026-12-08'), '081226');
+    assert.equal(formatPaymentDateToDDMMYY(undefined, '8 December 2026, 6:20 PM'), '081226');
+    assert.equal(formatPaymentDateToDDMMYY('31 February 2026'), null);
+    assert.equal(formatPaymentDateToDDMMYY('not a date'), null);
+    assert.equal(formatDonationAckNumber('081226', 1), 'SwamiDarbar-081226-0001');
+    assert.equal(formatDonationAckNumber('081226', 10000), 'SwamiDarbar-081226-10000');
+    assert.deepEqual(parseDonationAckSequence('SwamiDarbar-081226-0007'), { ddmmyy: '081226', sequence: 7 });
+    assert.equal(parseDonationAckSequence('ShreeSwami-081226-0007'), null);
+    assert.equal(parseDonationAckSequence('SSD-20261208-ABC123'), null);
+  });
+
+  it('tracks independent daily counters starting at 0001, peeks without mutating, commits idempotently, and stores zero PII', () => {
+    resetInMemoryAckCounterForTests();
+    const rawMap = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => rawMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        rawMap.set(k, v);
+      },
+    };
+
+    // Peek does NOT advance counter (safe for failed generation / previews)
+    const peek1 = peekNextDonationAckNumber('8 December 2026', null, storage);
+    assert.equal(peek1.ackNumber, 'SwamiDarbar-081226-0001');
+    assert.equal(rawMap.size, 0);
+    const peekAgain = peekNextDonationAckNumber('8 December 2026', null, storage);
+    assert.equal(peekAgain.ackNumber, 'SwamiDarbar-081226-0001');
+
+    // Commit advances counter once and is idempotent on repeated commit
+    assert.equal(commitDonationAckNumber(peek1.ackNumber, storage), true);
+    assert.equal(commitDonationAckNumber(peek1.ackNumber, storage), false);
+
+    // Reload simulation: fresh peek reads persisted counter and returns 0002
+    const nextSameDay = peekNextDonationAckNumber('8 December 2026', null, storage);
+    assert.equal(nextSameDay.ackNumber, 'SwamiDarbar-081226-0002');
+    assert.equal(commitDonationAckNumber(nextSameDay.ackNumber, storage), true);
+
+    // Separate payment date starts independently at 0001
+    const otherDay = peekNextDonationAckNumber('9 December 2026', null, storage);
+    assert.equal(otherDay.ackNumber, 'SwamiDarbar-091226-0001');
+    assert.equal(commitDonationAckNumber(otherDay.ackNumber, storage), true);
+
+    // Persisted JSON contains strictly DDMMYY -> integer map (zero UTR, name, amount, or screenshot)
+    const storedRaw = rawMap.get(DONATION_ACK_DAILY_SEQ_STORAGE_KEY);
+    assert.ok(storedRaw);
+    assert.deepEqual(JSON.parse(storedRaw!), { '081226': 2, '091226': 1 });
+
+    // Invalid date throws instead of inventing today's date
+    assert.throws(() => peekNextDonationAckNumber('invalid', null, storage));
+
+    // Corrupt storage JSON degrades safely back to 0001 without throwing
+    rawMap.set(DONATION_ACK_DAILY_SEQ_STORAGE_KEY, '{corrupt');
+    assert.equal(peekNextDonationAckNumber('8 December 2026', null, storage).ackNumber, 'SwamiDarbar-081226-0001');
+  });
+
+  it('wires post-PDF commit, auto-fit box layout, independent Ref ID, provisional labeling, and reuse on re-download', () => {
+    const pdfSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationPdfGenerator.ts'), 'utf8');
+    assert.ok(pdfSrc.includes('peekNextDonationAckNumber(payload.paymentDate, safePaymentDateTime)'));
+    assert.ok(pdfSrc.includes('while (ackNumFont > 17 && ctx.measureText(ackNumber).width > ackBoxW - 34)'));
+    assert.ok(pdfSrc.includes('स्थानिक तात्पुरता क्रम (Provisional)'));
+    assert.ok(pdfSrc.includes('const refIdLabel = `Ref ID: ${ackId}`;'));
+    assert.ok(pdfSrc.includes('isProvisionalLocalSequence: true'));
+    assert.ok(pdfSrc.includes('Acknowledgement-${ackNumber}.pdf'));
+    assert.ok(!pdfSrc.includes('ShreeSwami'), 'old ShreeSwami prefix must not remain in PDF generator');
+    const blobIdx = pdfSrc.indexOf("const blob = pdf.output('blob');");
+    const commitIdx = pdfSrc.indexOf('commitDonationAckNumber(ackNumber);');
+    assert.ok(blobIdx > 0 && commitIdx > blobIdx, 'counter must commit strictly after pdf.output succeeds');
+    assert.ok(pdfSrc.includes('if (!payload.isTestSample && !payload.ackNumber)'));
+    assert.ok(pdfSrc.includes('DARBAR_ACK_CONSTANTS.disclaimerMr'));
+    assert.ok(pdfSrc.includes('DARBAR_ACK_CONSTANTS.disclaimerEn'));
+
+    const viewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(viewSrc.includes('if (receipt) {'));
+    assert.ok(viewSrc.includes('if (pdfGeneratingRef.current) return;'));
+    assert.ok(viewSrc.includes('pdfGeneratingRef.current = false;'));
+    assert.ok(viewSrc.includes('receipt.ackNumber'));
+    assert.ok(viewSrc.includes('receipt.ackId'));
+    assert.ok(viewSrc.includes('Device-local provisional sequence'));
+    assert.ok(viewSrc.includes('तात्पुरता स्थानिक क्रम'));
+  });
+});
+
+describe('Monthly ₹90 Seva Contribution Reminder', () => {
+  const ist = (isoDate: string) => new Date(`${isoDate}T09:00:00+05:30`);
+
+  it('triggers strictly on 29th (Feb 28 non-leap), 1st, and 2nd with leap-year and Dec->Jan rollover', () => {
+    assert.equal(isLeapYear(2026), false);
+    assert.equal(isLeapYear(2028), true);
+    assert.equal(SEVA_CONTRIBUTION_AMOUNT_INR, 90);
+
+    // Regular month boundaries
+    assert.equal(getMonthlySevaReminder(ist('2026-01-28')), null);
+    const janAdv = getMonthlySevaReminder(ist('2026-01-29'));
+    assert.equal(janAdv?.kind, 'advance');
+    assert.equal(janAdv?.targetMonth, 2);
+    assert.equal(janAdv?.targetYear, 2026);
+    assert.equal(janAdv?.amountInr, 90);
+    assert.equal(getMonthlySevaReminder(ist('2026-01-30')), null);
+    assert.equal(getMonthlySevaReminder(ist('2026-01-31')), null);
+
+    // Non-leap February (2026): 28th is advance for March
+    assert.equal(getMonthlySevaReminder(ist('2026-02-27')), null);
+    const feb26Adv = getMonthlySevaReminder(ist('2026-02-28'));
+    assert.equal(feb26Adv?.kind, 'advance');
+    assert.equal(feb26Adv?.targetMonth, 3);
+    assert.equal(feb26Adv?.targetYear, 2026);
+    const mar26Due = getMonthlySevaReminder(ist('2026-03-01'));
+    assert.equal(mar26Due?.kind, 'due');
+    assert.equal(mar26Due?.targetMonth, 3);
+    assert.equal(mar26Due?.targetYear, 2026);
+    const mar26Final = getMonthlySevaReminder(ist('2026-03-02'));
+    assert.equal(mar26Final?.kind, 'final');
+    assert.equal(mar26Final?.targetMonth, 3);
+    assert.equal(mar26Final?.targetYear, 2026);
+    assert.equal(getMonthlySevaReminder(ist('2026-03-03')), null);
+
+    // Leap February (2028): 28th is null, 29th is advance for March 2028
+    assert.equal(getMonthlySevaReminder(ist('2028-02-28')), null);
+    const feb28Adv = getMonthlySevaReminder(ist('2028-02-29'));
+    assert.equal(feb28Adv?.kind, 'advance');
+    assert.equal(feb28Adv?.targetMonth, 3);
+    assert.equal(feb28Adv?.targetYear, 2028);
+
+    // Dec -> Jan year rollover
+    const decAdv = getMonthlySevaReminder(ist('2026-12-29'));
+    assert.equal(decAdv?.kind, 'advance');
+    assert.equal(decAdv?.targetMonth, 1);
+    assert.equal(decAdv?.targetYear, 2027);
+    assert.equal(decAdv?.targetMonthYearEn, 'January 2027');
+    assert.equal(decAdv?.targetMonthYearMr, 'जानेवारी 2027');
+    assert.equal(getMonthlySevaReminder(ist('2026-12-30')), null);
+    assert.equal(getMonthlySevaReminder(ist('2026-12-31')), null);
+    const jan27Due = getMonthlySevaReminder(ist('2027-01-01'));
+    assert.equal(jan27Due?.kind, 'due');
+    assert.equal(jan27Due?.targetMonth, 1);
+    assert.equal(jan27Due?.targetYear, 2027);
+    const jan27Final = getMonthlySevaReminder(ist('2027-01-02'));
+    assert.equal(jan27Final?.kind, 'final');
+    assert.equal(jan27Final?.targetMonth, 1);
+    assert.equal(jan27Final?.targetYear, 2027);
+
+    // IST midnight boundaries (independent of UTC / device timezone)
+    assert.equal(getMonthlySevaReminder(new Date('2026-11-30T18:29:59Z')), null);
+    const decIstStart = getMonthlySevaReminder(new Date('2026-11-30T18:30:00Z'));
+    assert.equal(decIstStart?.kind, 'due');
+    assert.equal(decIstStart?.targetMonth, 12);
+    assert.equal(decIstStart?.targetYear, 2026);
+    const dec29IstStart = getMonthlySevaReminder(new Date('2026-12-28T18:30:00Z'));
+    assert.equal(dec29IstStart?.kind, 'advance');
+    assert.equal(dec29IstStart?.targetMonth, 1);
+    assert.equal(dec29IstStart?.targetYear, 2027);
+  });
+
+  it('renders devotional modal in MR and EN with ₹90, target month, portrait, disclaimer, and strictly 2 buttons', () => {
+    const sampleDates = [
+      { d: ist('2026-12-29'), monthEn: 'January 2027', monthMr: 'जानेवारी 2027' },
+      { d: ist('2027-01-01'), monthEn: 'January 2027', monthMr: 'जानेवारी 2027' },
+      { d: ist('2027-01-02'), monthEn: 'January 2027', monthMr: 'जानेवारी 2027' },
+    ];
+
+    for (const s of sampleDates) {
+      const info = getMonthlySevaReminder(s.d);
+      assert.ok(info);
+      const html = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(MonthlySevaReminderModal, {
+            reminder: info,
+            onDismiss: () => {},
+            onContribute: () => {},
+          })
+        )
+      );
+      assert.ok(html.includes('role="dialog"'));
+      assert.ok(html.includes('₹90'));
+      assert.ok(html.includes('/assets/donation/swami-original-portrait.jpg'));
+      assert.ok(html.includes(s.monthMr) || html.includes(s.monthEn));
+      const buttonCount = (html.match(/<button\b/g) || []).length;
+      assert.equal(buttonCount, 2, 'Reminder modal must contain strictly two buttons: X and Contribute Now');
+    }
+
+    const modalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MonthlySevaReminderModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('Contribute Now'));
+    assert.ok(modalSrc.includes('आत्ता योगदान द्या'));
+    assert.ok(modalSrc.includes('If you have already contributed, please kindly ignore this reminder.'));
+    assert.ok(modalSrc.includes('आपण यापूर्वीच योगदान दिले असल्यास कृपया या सूचनेकडे दुर्लक्ष करावे.'));
+    assert.ok(modalSrc.includes('DONATION_SWAMI_PORTRAIT_URL'));
+    assert.ok(modalSrc.includes('useDialogA11y'));
+  });
+
+  it('shows once per fresh session after splash & non-overlapping with modals, persists no dismissal, and opens Donation QR', () => {
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSrc.includes('sevaReminderCheckedRef'));
+    assert.ok(appSrc.includes('showSplash ||'));
+    assert.ok(appSrc.includes('isWhatsNewOpen ||'));
+    assert.ok(appSrc.includes('isSearchOpen ||'));
+    assert.ok(appSrc.includes('isNotificationOpen ||'));
+    assert.ok(appSrc.includes('isOfflineVaultOpen ||'));
+    assert.ok(appSrc.includes('selectedDay !== null'));
+    assert.ok(appSrc.includes("handleTabChange('muhurat_info')"));
+    assert.ok(appSrc.includes("initialTab={kendraOpenDonation ? 'donation' : 'home'}"));
+    assert.ok(appSrc.includes("swami-kendra-open-donation"));
+
+    const reminderSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/monthlySevaReminder.ts'), 'utf8');
+    assert.ok(!reminderSrc.includes('localStorage'), 'Dismissal must never be persisted to localStorage');
+
+    const modalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MonthlySevaReminderModal.tsx'), 'utf8');
+    assert.ok(!modalSrc.includes('localStorage'), 'Dismissal must never be persisted to localStorage');
+
+    const kendraSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MuhuratAndSevaMargView.tsx'), 'utf8');
+    assert.ok(kendraSrc.includes('swami-kendra-open-donation'));
+    assert.ok(kendraSrc.includes('onInitialTabConsumed'));
+
+    // Production schedule stays strictly unchanged on 23 Dec 2026 IST and temporary dev override is removed
+    assert.equal(getMonthlySevaReminder(ist('2026-12-23')), null);
+    assert.ok(!appSrc.includes('TEMP_SEVA_REMINDER_TEST_DATE'));
+    assert.ok(!appSrc.includes('TEMP_SEVA_REMINDER_PREVIEW_INSTANT'));
+    assert.ok(!appSrc.includes('2026-12-29T09:00:00+05:30'));
+  });
+});
 

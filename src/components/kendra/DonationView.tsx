@@ -35,11 +35,10 @@ import {
   formatIndianCurrency,
 } from '../../utils/currencyWords';
 import {
-  describeOcrRejectionReason,
   validateDonorSubmission,
   type DonationOcrParseResult,
 } from '../../utils/donationOcrParser';
-import { runOnDeviceDonationOcr, type OcrDebugInfo } from '../../utils/donationOcrEngine';
+import { runOnDeviceDonationOcr } from '../../utils/donationOcrEngine';
 import { generateDonationAcknowledgementPdf } from '../../utils/donationPdfGenerator';
 
 declare const __IS_DEV_SERVER__: boolean;
@@ -52,6 +51,7 @@ const IS_DEV_BUILD =
   Boolean(import.meta.env.DEV);
 
 interface GeneratedReceiptState {
+  ackNumber: string;
   ackId: string;
   generatedAtIst: string;
   filename: string;
@@ -201,7 +201,6 @@ const DonationViewInner: React.FC = () => {
   const [ocrStageLabel, setOcrStageLabel] = useState<string>('');
   const [ocrResult, setOcrResult] = useState<DonationOcrParseResult | null>(null);
   const [ocrErrorMsg, setOcrErrorMsg] = useState<string | null>(null);
-  const [ocrDebugInfo, setOcrDebugInfo] = useState<OcrDebugInfo | null>(null);
 
   const [donorName, setDonorName] = useState('');
   const [city, setCity] = useState('');
@@ -219,6 +218,7 @@ const DonationViewInner: React.FC = () => {
   const screenshotCloseBtnRef = useRef<HTMLButtonElement>(null);
   const ocrAbortRef = useRef<AbortController | null>(null);
   const ocrRunIdRef = useRef(0);
+  const pdfGeneratingRef = useRef(false);
   const mountedRef = useRef(true);
 
   const previewDialogRef = useDialogA11y(
@@ -279,7 +279,6 @@ const DonationViewInner: React.FC = () => {
     setOcrStageLabel('');
     setOcrResult(null);
     setOcrErrorMsg(null);
-    setOcrDebugInfo(null);
     setShowScreenshotModal(false);
     setFormErrors([]);
     clearGeneratedReceipt();
@@ -371,12 +370,6 @@ const DonationViewInner: React.FC = () => {
     try {
       const parsed = await runOnDeviceDonationOcr(file, {
         signal: controller.signal,
-        onDebugInfo: IS_DEV_BUILD
-          ? info => {
-              if (!mountedRef.current || ocrRunIdRef.current !== runId) return;
-              setOcrDebugInfo(info);
-            }
-          : undefined,
         onProgress: update => {
           if (!mountedRef.current || ocrRunIdRef.current !== runId) return;
           setOcrProgress(update.progress);
@@ -490,6 +483,16 @@ const DonationViewInner: React.FC = () => {
 
     if (!ocrResult || ocrResult.status !== 'ready') return;
 
+    // Re-opening/re-downloading an already generated acknowledgement reuses its exact number & PDF
+    if (receipt) {
+      setShowPreviewModal(true);
+      return;
+    }
+
+    // Synchronous in-flight guard prevents duplicate Canvas/jsPDF runs on rapid double-click or Enter
+    if (pdfGeneratingRef.current) return;
+    pdfGeneratingRef.current = true;
+
     setFormErrors([]);
     setPdfGenerating(true);
 
@@ -512,6 +515,7 @@ const DonationViewInner: React.FC = () => {
       receiptPreviewUrlRef.current = nextPreviewUrl;
 
       setReceipt({
+        ackNumber: generated.ackNumber,
         ackId: generated.ackId,
         generatedAtIst: generated.generatedAtIst,
         filename: generated.filename,
@@ -529,6 +533,7 @@ const DonationViewInner: React.FC = () => {
         );
       }
     } finally {
+      pdfGeneratingRef.current = false;
       if (mountedRef.current) {
         setPdfGenerating(false);
       }
@@ -998,16 +1003,6 @@ const DonationViewInner: React.FC = () => {
                       </div>
                     </div>
                   )}
-
-                  {/* Strictly dev-only PII-free OCR gate diagnostic (statically stripped in production builds) */}
-                  {IS_DEV_BUILD && ocrResult && ocrResult.status !== 'ready' && (
-                    <p className="text-[11px] font-mono text-slate-500 px-1 tabular-nums break-words">
-                      Dev OCR diagnostic · gate: {describeOcrRejectionReason(ocrResult)}
-                      {ocrDebugInfo
-                        ? ` · theme: ${ocrDebugInfo.theme} · passes: ${ocrDebugInfo.passCount} · rupeeCrop: ${ocrDebugInfo.usedCropVerify ? 'yes' : 'no'} · mrSafe: ${ocrDebugInfo.marathiSafetyChecked ? 'yes' : 'no'}`
-                        : ''}
-                    </p>
-                  )}
                 </section>
 
                 {/* Step 2: Extracted Read-Only Details + User-Entered Donor Name & City + Review Summary */}
@@ -1294,15 +1289,19 @@ const DonationViewInner: React.FC = () => {
                                 : 'Donation Acknowledgement Ready!'}
                             </p>
                             <p className="text-xs tabular-nums break-words">
-                              {language === 'mr' ? 'पोच क्र.: ' : 'Ack. ID: '}
-                              <strong>{receipt.ackId}</strong> · {receipt.generatedAtIst}
+                              {language === 'mr' ? 'पोच क्र.: ' : 'Ack. No.: '}
+                              <strong>{receipt.ackNumber}</strong> · {receipt.generatedAtIst}
+                            </p>
+                            <p className="text-[11px] text-emerald-900 tabular-nums break-words">
+                              {language === 'mr' ? 'युनिक संदर्भ आयडी: ' : 'Ref ID: '}
+                              <span className="font-mono">{receipt.ackId}</span>
                             </p>
                             <p className="text-[11px] text-emerald-900 leading-snug">
                               {receipt.isTest
                                 ? 'TEST / SAMPLE — NOT VALID'
                                 : language === 'mr'
-                                  ? 'ही पेमेंट पुष्टी नसून केवळ पोच आहे.'
-                                  : 'Payment Unverified — subject to official Darbar confirmation.'}
+                                  ? 'तात्पुरता स्थानिक क्रम (केंद्रीय अधिकृत क्रमांक नाही) · पेमेंट पुष्टी नसून केवळ पोच आहे.'
+                                  : 'Device-local provisional sequence (not centralized) · Payment Unverified — subject to official Darbar confirmation.'}
                             </p>
                           </div>
                         </div>
@@ -1376,9 +1375,15 @@ const DonationViewInner: React.FC = () => {
                     : 'Donation Acknowledgement Preview'}
                 </h3>
                 <p className="text-[11px] sm:text-xs text-slate-600 tabular-nums break-words">
-                  {language === 'mr' ? 'पोच क्र.: ' : 'Ack. ID: '}
-                  <strong>{receipt.ackId}</strong> · {receipt.generatedAtIst}
+                  {language === 'mr' ? 'पोच क्र.: ' : 'Ack. No.: '}
+                  <strong>{receipt.ackNumber}</strong> · {language === 'mr' ? 'संदर्भ: ' : 'Ref: '}
+                  <span className="font-mono">{receipt.ackId}</span> · {receipt.generatedAtIst}
                   {receipt.isTest ? ' · TEST / SAMPLE — NOT VALID' : ''}
+                </p>
+                <p className="text-[10px] text-amber-800 leading-snug">
+                  {language === 'mr'
+                    ? 'हा केवळ या डिव्हाइसवरील तात्पुरता क्रम आहे; केंद्रीय अधिकृत पावती क्रमांक नाही.'
+                    : 'Device-local provisional sequence — not an official centralized receipt number.'}
                 </p>
               </div>
               <button

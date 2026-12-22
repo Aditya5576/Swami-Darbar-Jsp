@@ -25,6 +25,10 @@ import { GURUPITH_INFO } from './data/calendar2026Data';
 import { OFFICIAL_DARBAR_INSTAGRAM_URL } from './data/kendraSocialServicesData';
 import { PERSONAL_DATA_RESTORED_EVENT } from './utils/personalBackup';
 import { useBackLayer } from './utils/navigationStack';
+import {
+  getMonthlySevaReminder,
+  type MonthlySevaReminderInfo,
+} from './utils/monthlySevaReminder';
 
 // Subtle fade transition keeps every tab switch calm and stable (no horizontal bounce)
 const NAV_TRANSITION_CLASS = 'nav-transition-fade';
@@ -77,6 +81,11 @@ const NotificationModal = lazy(() =>
 const OfflineVaultModal = lazy(() =>
   import('./components/OfflineVaultModal').then(m => ({ default: m.OfflineVaultModal }))
 );
+const MonthlySevaReminderModal = lazy(() =>
+  import('./components/MonthlySevaReminderModal').then(m => ({
+    default: m.MonthlySevaReminderModal,
+  }))
+);
 
 function TabLoadingFallback({ language }: { language: 'mr' | 'en' }) {
   return (
@@ -114,6 +123,9 @@ function AppContent() {
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isOfflineVaultOpen, setIsOfflineVaultOpen] = useState(false);
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
+  const [activeSevaReminder, setActiveSevaReminder] = useState<MonthlySevaReminderInfo | null>(null);
+  const [kendraOpenDonation, setKendraOpenDonation] = useState(false);
+  const sevaReminderCheckedRef = useRef(false);
   const [storageRevision, setStorageRevision] = useState(0);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const calendarScrollTopRef = useRef(0);
@@ -252,6 +264,56 @@ function AppContent() {
     markReleaseAsSeen();
     setIsWhatsNewOpen(false);
   };
+
+  // Monthly ₹90 Seva reminder: evaluate once per fresh app session after splash clears
+  // and no other popup/dialog is open. Never persisted to localStorage so it reappears
+  // on each fresh app opening on eligible dates while never repeating in the same session.
+  useEffect(() => {
+    if (sevaReminderCheckedRef.current) return;
+    if (
+      showSplash ||
+      isWhatsNewOpen ||
+      isSearchOpen ||
+      isNotificationOpen ||
+      isOfflineVaultOpen ||
+      selectedDay !== null
+    ) {
+      return;
+    }
+    const eligible = getMonthlySevaReminder(new Date());
+    sevaReminderCheckedRef.current = true;
+    if (eligible) {
+      setActiveSevaReminder(eligible);
+    }
+  }, [
+    showSplash,
+    isWhatsNewOpen,
+    isSearchOpen,
+    isNotificationOpen,
+    isOfflineVaultOpen,
+    selectedDay,
+  ]);
+
+  const handleDismissSevaReminder = useCallback(() => {
+    setActiveSevaReminder(null);
+  }, []);
+
+  const handleClearKendraDonationFlag = useCallback(() => {
+    setKendraOpenDonation(false);
+  }, []);
+
+  const handleContributeFromReminder = useCallback(() => {
+    setActiveSevaReminder(null);
+    if (activeTab === 'muhurat_info') {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('swami-kendra-open-donation'));
+      }
+      scrollAppToTop('smooth');
+      return;
+    }
+    setKendraOpenDonation(true);
+    handleTabChange('muhurat_info');
+  }, [activeTab, handleTabChange, scrollAppToTop]);
 
   // Initialize daily notification scheduler and sync user preferences with Service Worker
   useEffect(() => {
@@ -435,7 +497,12 @@ function AppContent() {
               />
             )}
 
-            {activeTab === 'muhurat_info' && <MuhuratAndSevaMargView />}
+            {activeTab === 'muhurat_info' && (
+              <MuhuratAndSevaMargView
+                initialTab={kendraOpenDonation ? 'donation' : 'home'}
+                onInitialTabConsumed={handleClearKendraDonationFlag}
+              />
+            )}
           </Suspense>
           </div>
 
@@ -535,6 +602,14 @@ function AppContent() {
           <OfflineVaultModal
             isOpen={isOfflineVaultOpen}
             onClose={() => setIsOfflineVaultOpen(false)}
+          />
+        )}
+
+        {activeSevaReminder && (
+          <MonthlySevaReminderModal
+            reminder={activeSevaReminder}
+            onDismiss={handleDismissSevaReminder}
+            onContribute={handleContributeFromReminder}
           />
         )}
       </Suspense>

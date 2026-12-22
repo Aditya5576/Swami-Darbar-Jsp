@@ -14,14 +14,6 @@ export interface OcrProgressUpdate {
 
 export type ScreenshotThemeKind = 'light' | 'dark' | 'mixed';
 
-export interface OcrDebugInfo {
-  theme: ScreenshotThemeKind;
-  passCount: number;
-  usedCropVerify: boolean;
-  marathiSafetyChecked: boolean;
-  status: DonationOcrParseResult['status'];
-}
-
 const OCR_MAX_CANVAS_EDGE = 2000;
 const OCR_TIMEOUT_MS = 55_000;
 
@@ -178,7 +170,8 @@ function buildPreprocessedCanvas(
 function buildInvertedBannerCanvas(
   source: HTMLCanvasElement,
   heightRatio = 0.36,
-  topSkipRatio = 0
+  topSkipRatio = 0,
+  lumThreshold = 175
 ): HTMLCanvasElement {
   const sy = Math.max(0, Math.round(source.height * topSkipRatio));
   const bannerH = Math.max(40, Math.round(source.height * heightRatio) - sy);
@@ -198,7 +191,7 @@ function buildInvertedBannerCanvas(
     for (let i = 0; i < d.length; i += 4) {
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       // White/bright text on colored/dark banner becomes crisp black ink on white paper
-      const v = lum > 175 ? 0 : 255;
+      const v = lum > lumThreshold ? 0 : 255;
       d[i] = v;
       d[i + 1] = v;
       d[i + 2] = v;
@@ -443,12 +436,39 @@ async function tryCropVerifyRupeeAmount(
   if (!targetLine) return null;
 
   // Prefer the exact matching word box so neighboring checkmarks / "People" pills are excluded from cropping
-  const targetWord = (targetLine.words ?? []).find(wd => {
+  const lineWords = targetLine.words ?? [];
+  const targetWordIdx = lineWords.findIndex(wd => {
     if (!wd?.bbox || typeof wd.text !== 'string') return false;
     const wCompact = normalizeDigits(wd.text).replace(/[,\s]/g, '');
     return wCompact.includes(digitsNeedle) && wd.bbox.x1 - wd.bbox.x0 > 14 && wd.bbox.y1 - wd.bbox.y0 > 12;
   });
-  const box = targetWord?.bbox ?? targetLine.bbox;
+  const targetWord = targetWordIdx >= 0 ? lineWords[targetWordIdx] : undefined;
+  let box = targetWord?.bbox ?? targetLine.bbox;
+  // If Tesseract split a wide-tracked ₹ (or misread prefix glyph) into the immediately preceding word box, include it
+  if (targetWord && targetWordIdx > 0) {
+    const prevWord = lineWords[targetWordIdx - 1];
+    const prevText = typeof prevWord?.text === 'string' ? prevWord.text.trim() : '';
+    const wordH = Math.max(12, targetWord.bbox.y1 - targetWord.bbox.y0);
+    const gapX = targetWord.bbox.x0 - (prevWord?.bbox?.x1 ?? -Infinity);
+    const overlapY =
+      Math.min(targetWord.bbox.y1, prevWord?.bbox?.y1 ?? 0) -
+      Math.max(targetWord.bbox.y0, prevWord?.bbox?.y0 ?? 0);
+    if (
+      prevWord?.bbox &&
+      prevText.length >= 1 &&
+      prevText.length <= 2 &&
+      gapX >= -4 &&
+      gapX <= wordH * 1.25 &&
+      overlapY >= wordH * 0.35
+    ) {
+      box = {
+        x0: Math.min(prevWord.bbox.x0, targetWord.bbox.x0),
+        y0: Math.min(prevWord.bbox.y0, targetWord.bbox.y0),
+        x1: Math.max(prevWord.bbox.x1, targetWord.bbox.x1),
+        y1: Math.max(prevWord.bbox.y1, targetWord.bbox.y1),
+      };
+    }
+  }
 
   const pad = 12;
   const sx = Math.max(0, Math.floor(box.x0 - pad));
@@ -541,7 +561,6 @@ export async function runOnDeviceDonationOcr(
   options: {
     signal?: AbortSignal;
     onProgress?: (update: OcrProgressUpdate) => void;
-    onDebugInfo?: (info: OcrDebugInfo) => void;
     timeoutMs?: number;
   } = {}
 ): Promise<DonationOcrParseResult> {
@@ -658,18 +677,6 @@ export async function runOnDeviceDonationOcr(
     let pass2Canvas: HTMLCanvasElement | null = null;
     const collectedPasses: DonationOcrParseResult[] = [];
     let cropVerified: { value: number; replacedRawValue: number } | null = null;
-    let passCount = 0;
-    let marathiSafetyChecked = false;
-
-    const emitDebug = (res: DonationOcrParseResult) => {
-      options.onDebugInfo?.({
-        theme: themeKind,
-        passCount,
-        usedCropVerify: Boolean(cropVerified),
-        marathiSafetyChecked,
-        status: res.status,
-      });
-    };
 
     /**
      * Mandatory fail-closed Marathi status safety check.
@@ -711,8 +718,6 @@ export async function runOnDeviceDonationOcr(
         throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
       }
       const marRun = await workerRef.current.recognize(pass1Canvas, {}, { text: true });
-      passCount += 1;
-      marathiSafetyChecked = true;
       if (workerErrorDetail) {
         throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
       }
@@ -807,7 +812,6 @@ export async function runOnDeviceDonationOcr(
       });
       options.onProgress?.({ status: 'recognizing', progress: 42 });
       const firstRun = await workerRef.current.recognize(pass1Canvas, {}, { text: true, blocks: true });
-      passCount += 1;
       if (workerErrorDetail) throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
       if (aborted || timedOut || options.signal?.aborted) {
         throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
@@ -819,7 +823,6 @@ export async function runOnDeviceDonationOcr(
       // Immediately stop on failed / pending / cancelled / refunded screenshots
       if (firstParsed.status === 'failed_or_pending') {
         options.onProgress?.({ status: 'parsing', progress: 98 });
-        emitDebug(firstParsed);
         return firstParsed;
       }
 
@@ -850,19 +853,17 @@ export async function runOnDeviceDonationOcr(
       if (afterPass1.status === 'ready' && afterPass1.amountMeta?.explicitCurrency) {
         const safeResult = await runMandatoryMarathiSafetyCheck(afterPass1);
         options.onProgress?.({ status: 'parsing', progress: 98 });
-        emitDebug(safeResult);
         return safeResult;
       }
 
-      // Pass 2: Opposite polarity (or soft-inverted fallback for dark themes) + boosted contrast
+      // Pass 2: Opposite polarity (or boosted-contrast inverted pass for dark themes like Google Pay dark mode)
       pass2Canvas = buildPreprocessedCanvas(canvas, {
         invert: themeKind === 'dark' ? true : !invertPass1,
-        boostContrast: themeKind !== 'dark',
+        boostContrast: true,
       });
       await workerRef.current.setParameters({ tessedit_pageseg_mode: psmEnum.AUTO }).catch(() => {});
       options.onProgress?.({ status: 'recognizing', progress: 68 });
       const secondRun = await workerRef.current.recognize(pass2Canvas, {}, { text: true, blocks: true });
-      passCount += 1;
       if (workerErrorDetail) throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
       if (aborted || timedOut || options.signal?.aborted) {
         throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
@@ -873,7 +874,6 @@ export async function runOnDeviceDonationOcr(
 
       if (secondParsed.status === 'failed_or_pending') {
         options.onProgress?.({ status: 'parsing', progress: 98 });
-        emitDebug(secondParsed);
         return secondParsed;
       }
 
@@ -913,7 +913,6 @@ export async function runOnDeviceDonationOcr(
           collectedPasses.push(bannerParsed);
           if (bannerParsed.status === 'failed_or_pending') {
             options.onProgress?.({ status: 'parsing', progress: 98 });
-            emitDebug(bannerParsed);
             return bannerParsed;
           }
           if (!cropVerified) {
@@ -939,6 +938,51 @@ export async function runOnDeviceDonationOcr(
         }
       }
 
+      // Tall dark-mode centered-hero recovery strip (e.g. Google Pay dark mode on 20:9/21:9 phones
+      // where the large hero amount sits between 22%-48% height below avatar + payee header).
+      if (
+        themeKind === 'dark' &&
+        reconciled.status === 'unreadable_essential' &&
+        reconciled.missingFields.includes('amount')
+      ) {
+        let heroStripCanvas: HTMLCanvasElement | null = null;
+        try {
+          heroStripCanvas = buildInvertedBannerCanvas(canvas, 0.56, 0.14, 155);
+          await workerRef.current.setParameters({ tessedit_pageseg_mode: psmEnum.SPARSE_TEXT }).catch(() => {});
+          const heroRun = await workerRef.current.recognize(heroStripCanvas, {}, { text: true, blocks: true });
+          if (workerErrorDetail) throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
+          if (aborted || timedOut || options.signal?.aborted) {
+            throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
+          }
+          const heroParsed = parseDonationOcrText(heroRun.data.text || '');
+          collectedPasses.push(heroParsed);
+          if (heroParsed.status === 'failed_or_pending') {
+            options.onProgress?.({ status: 'parsing', progress: 98 });
+            return heroParsed;
+          }
+          if (!cropVerified) {
+            const hMeta =
+              heroParsed.status === 'ready' || heroParsed.status === 'unreadable_essential'
+                ? heroParsed.amountMeta
+                : null;
+            if (hMeta && (!hMeta.explicitCurrency || hMeta.needsGlyphVerification)) {
+              const hBoxes = flattenLineBoxes(heroRun.data.blocks);
+              cropVerified = await tryCropVerifyRupeeAmount(
+                workerRef.current,
+                heroStripCanvas,
+                hBoxes,
+                hMeta.value,
+                psmEnum.SINGLE_LINE
+              );
+            }
+          }
+          reconciled = reconcileDonationOcrPasses(collectedPasses, cropVerified);
+        } finally {
+          await workerRef.current.setParameters({ tessedit_pageseg_mode: psmEnum.AUTO }).catch(() => {});
+          clearCanvas(heroStripCanvas);
+        }
+      }
+
       // Mandatory fail-closed Marathi status check whenever `ready` OR `unreadable_essential`
       // (closes Marathi failed-header bypass AND recovers Marathi date/UTR labels safely)
       if (reconciled.status === 'ready' || reconciled.status === 'unreadable_essential') {
@@ -946,7 +990,6 @@ export async function runOnDeviceDonationOcr(
       }
 
       options.onProgress?.({ status: 'parsing', progress: 98 });
-      emitDebug(reconciled);
       return reconciled;
     } finally {
       clearCanvas(pass1Canvas);

@@ -11,6 +11,10 @@ import {
   generateLocalAcknowledgementId,
 } from './currencyWords';
 import { sanitizeUntrustedText } from './donationOcrParser';
+import {
+  commitDonationAckNumber,
+  peekNextDonationAckNumber,
+} from './donationAckNumber';
 
 export interface DonationAcknowledgementPayload {
   donorName: string;
@@ -20,6 +24,7 @@ export interface DonationAcknowledgementPayload {
   paymentDate?: string;
   paymentTime?: string;
   paymentDateTime: string | null;
+  ackNumber?: string;
   ackId?: string;
   generatedAtIst?: string;
   isTestSample: boolean;
@@ -29,8 +34,10 @@ export interface GeneratedPdfResult {
   blob: Blob;
   previewBlob: Blob;
   filename: string;
+  ackNumber: string;
   ackId: string;
   generatedAtIst: string;
+  isProvisionalLocalSequence: true;
 }
 
 const CANVAS_W = 2400;
@@ -604,7 +611,7 @@ export async function renderDonationAcknowledgementCanvas(
     portraitSrc?: string;
     watermarkSrc?: string;
   } = {}
-): Promise<{ canvas: HTMLCanvasElement; ackId: string; generatedAtIst: string }> {
+): Promise<{ canvas: HTMLCanvasElement; ackNumber: string; ackId: string; generatedAtIst: string }> {
   // Defense-in-depth: refuse to render an incomplete acknowledgement missing any essential field
   const safeAmount = Number(payload.amount);
   const safeUpiRef = sanitizeUntrustedText(payload.upiRef, 40);
@@ -616,6 +623,11 @@ export async function renderDonationAcknowledgementCanvas(
   if (!Number.isFinite(safeAmount) || safeAmount <= 0 || safeUpiRef.length < 8 || !safePaymentDateTime) {
     throw new Error('Cannot generate acknowledgement: missing essential payment details.');
   }
+
+  // Compute provisional DDMMYY-NNNN number strictly from validated OCR payment date (no write yet!)
+  const ackNumber =
+    payload.ackNumber?.trim() ||
+    peekNextDonationAckNumber(payload.paymentDate, safePaymentDateTime).ackNumber;
 
   if (document.fonts && typeof document.fonts.ready !== 'undefined') {
     await document.fonts.ready;
@@ -744,15 +756,15 @@ export async function renderDonationAcknowledgementCanvas(
   drawGoldSideFlourish(ctx, 1345, 274, -1, 0.9);
   drawGoldSideFlourish(ctx, 1705, 274, 1, 0.9);
 
-  // Golden lotus accents beside badge
-  drawLotusIcon(ctx, 972, 396, 1.25);
-  drawLotusIcon(ctx, 1812, 396, 1.25);
+  // Golden lotus accents beside badge (spaced cleanly to leave room for wider SwamiDarbar-DDMMYY-NNNN box)
+  drawLotusIcon(ctx, 964, 396, 1.15);
+  drawLotusIcon(ctx, 1762, 396, 1.15);
 
   // Maroon Acknowledgement Badge
-  const badgeX = 1045;
-  const badgeY = 324;
-  const badgeW = 695;
-  const badgeH = 148;
+  const badgeX = 1032;
+  const badgeY = 322;
+  const badgeW = 662;
+  const badgeH = 152;
   const badgeGrad = ctx.createLinearGradient(badgeX, badgeY, badgeX, badgeY + badgeH);
   badgeGrad.addColorStop(0, '#781418');
   badgeGrad.addColorStop(0.5, '#590c0f');
@@ -765,17 +777,17 @@ export async function renderDonationAcknowledgementCanvas(
   ctx.stroke();
 
   ctx.fillStyle = '#fde07a';
-  ctx.font = `800 62px ${FONT_STACK}`;
-  ctx.fillText(DARBAR_ACK_CONSTANTS.badgeMr, badgeX + badgeW / 2, badgeY + 56);
+  ctx.font = `800 60px ${FONT_STACK}`;
+  ctx.fillText(DARBAR_ACK_CONSTANTS.badgeMr, badgeX + badgeW / 2, badgeY + 58);
   ctx.fillStyle = '#fff3d4';
   ctx.font = `600 28px ${FONT_STACK}`;
-  ctx.fillText('Donation Acknowledgement', badgeX + badgeW / 2, badgeY + 112);
+  ctx.fillText('Donation Acknowledgement', badgeX + badgeW / 2, badgeY + 114);
 
-  // Non-sequential Local Ack ID box (compact IST timestamp tucked cleanly beneath ID, keeping 6-row card spacious!)
-  const ackBoxX = 1882;
-  const ackBoxY = 324;
-  const ackBoxW = 434;
-  const ackBoxH = 148;
+  // Device-local provisional acknowledgement number + independent unique ID + IST timestamp
+  const ackBoxX = 1824;
+  const ackBoxY = 318;
+  const ackBoxW = 492;
+  const ackBoxH = 162;
   ctx.fillStyle = '#fffaf0';
   drawRoundedRect(ctx, ackBoxX, ackBoxY, ackBoxW, ackBoxH, 18);
   ctx.fill();
@@ -784,14 +796,36 @@ export async function renderDonationAcknowledgementCanvas(
   ctx.stroke();
 
   ctx.fillStyle = '#7c1a1d';
-  ctx.font = `700 25px ${FONT_STACK}`;
-  ctx.fillText('पोच क्रमांक / Ack. ID', ackBoxX + ackBoxW / 2, ackBoxY + 38);
+  ctx.font = `700 21px ${FONT_STACK}`;
+  ctx.fillText('पोच क्रमांक / Ack. No.', ackBoxX + ackBoxW / 2, ackBoxY + 28);
+
+  // Dynamically fit SwamiDarbar-DDMMYY-NNNN so it never clips even for 5+ digit counters
   ctx.fillStyle = '#29150d';
-  ctx.font = `800 26px ${FONT_STACK}`;
-  ctx.fillText(ackId, ackBoxX + ackBoxW / 2, ackBoxY + 86);
+  let ackNumFont = 26;
+  ctx.font = `800 ${ackNumFont}px ${FONT_STACK}`;
+  while (ackNumFont > 17 && ctx.measureText(ackNumber).width > ackBoxW - 34) {
+    ackNumFont -= 1;
+    ctx.font = `800 ${ackNumFont}px ${FONT_STACK}`;
+  }
+  ctx.fillText(ackNumber, ackBoxX + ackBoxW / 2, ackBoxY + 64);
+
+  ctx.fillStyle = '#9a3412';
+  ctx.font = `700 14px ${FONT_STACK}`;
+  ctx.fillText('स्थानिक तात्पुरता क्रम (Provisional)', ackBoxX + ackBoxW / 2, ackBoxY + 97);
+
+  ctx.fillStyle = '#6b5040';
+  let refIdFont = 14;
+  const refIdLabel = `Ref ID: ${ackId}`;
+  ctx.font = `600 ${refIdFont}px ${FONT_STACK}`;
+  while (refIdFont > 11 && ctx.measureText(refIdLabel).width > ackBoxW - 34) {
+    refIdFont -= 1;
+    ctx.font = `600 ${refIdFont}px ${FONT_STACK}`;
+  }
+  ctx.fillText(refIdLabel, ackBoxX + ackBoxW / 2, ackBoxY + 123);
+
   ctx.fillStyle = '#7a5844';
-  ctx.font = `600 18px ${FONT_STACK}`;
-  ctx.fillText(`IST: ${generatedAtIst}`, ackBoxX + ackBoxW / 2, ackBoxY + 124);
+  ctx.font = `600 13.5px ${FONT_STACK}`;
+  ctx.fillText(`IST: ${generatedAtIst}`, ackBoxX + ackBoxW / 2, ackBoxY + 146);
 
   // 6. Spacious 6-Row Details Card with Seamless Feathered Swami Samarth Watermark
   const cardX = 768;
@@ -1087,7 +1121,7 @@ export async function renderDonationAcknowledgementCanvas(
     ctx.restore();
   }
 
-  return { canvas, ackId, generatedAtIst };
+  return { canvas, ackNumber, ackId, generatedAtIst };
 }
 
 function dataUrlToBlob(dataUrl: string): Blob {
@@ -1109,7 +1143,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
 export async function generateDonationAcknowledgementPdf(
   payload: DonationAcknowledgementPayload
 ): Promise<GeneratedPdfResult> {
-  const { canvas, ackId, generatedAtIst } = await renderDonationAcknowledgementCanvas(payload);
+  const { canvas, ackNumber, ackId, generatedAtIst } = await renderDonationAcknowledgementCanvas(payload);
   try {
     const imgData = canvas.toDataURL('image/jpeg', 0.94);
     const previewBlob = await new Promise<Blob>(resolve => {
@@ -1145,8 +1179,20 @@ export async function generateDonationAcknowledgementPdf(
 
     pdf.addImage(imgData, 'JPEG', x, y, imgW, imgH, undefined, 'FAST');
     const blob = pdf.output('blob');
-    const filename = `Swami-Darbar-${payload.isTestSample ? 'TEST-SAMPLE-' : ''}Acknowledgement-${ackId}.pdf`;
-    return { blob, previewBlob, filename, ackId, generatedAtIst };
+    // Commit daily sequence counter ONLY after successful PDF generation (never on preview/error/test samples)
+    if (!payload.isTestSample && !payload.ackNumber) {
+      commitDonationAckNumber(ackNumber);
+    }
+    const filename = `Swami-Darbar-${payload.isTestSample ? 'TEST-SAMPLE-' : ''}Acknowledgement-${ackNumber}.pdf`;
+    return {
+      blob,
+      previewBlob,
+      filename,
+      ackNumber,
+      ackId,
+      generatedAtIst,
+      isProvisionalLocalSequence: true,
+    };
   } finally {
     const ctx = canvas.getContext('2d');
     ctx?.clearRect(0, 0, canvas.width, canvas.height);

@@ -110,3 +110,29 @@
 - Added `isWrongBeneficiaryDetected()` in `src/utils/donationOcrParser.ts` and `wrong_beneficiary` validation error handling in `src/components/kendra/DonationView.tsx`.
 - Removed obsolete pending-approval lock banner and disabled submit label; hardened Blob PDF downloads (`rel="noopener"`, `15s` revoke delay) for mobile/PWA reliability.
 - Updated Suite 20 (explicit disabled fixture) and Suite 28 (activated official flow, wrong-beneficiary rejection, null-payee safety, MR/EN SSR). Verified `105/105` tests, `tsc --noEmit`, `compile_applet`, `6/6` protected SHA-256 (`DonationView.tsx`: `9d45cde558dbbcd362d69f24a58411d3cbcef6d872597ce6111f6124456b3bad`), prod build `42` entries / `3,854.57 KiB`.
+
+
+## [Master Prompt 038] — 2026-12-22
+- Fixed Google Pay dark-mode OCR compatibility generically in `src/utils/donationOcrEngine.ts` (dark-mode Pass 2 `boostContrast: true`, optional `lumThreshold` + `0.14–0.56` centered-hero recovery strip on `missing:amount`, adjacent left 1–2 char prefix word-box inclusion in `tryCropVerifyRupeeAmount`) and `src/utils/donationOcrParser.ts` (`isGooglePayHeroSlot` for hero amounts separated from `Completed` by `Pay again`/action pills or date lines, `T` misread glyph variant with mandatory verification flag, `rowHeroMatch` `i+4` lookahead, and separator boundary fix in `extractBeneficiaryName`).
+- Zero hardcoded screenshot values, zero personal payment info/screenshots in repo or tests, `DonationView.tsx` & `6/6` protected files untouched. Added sanitized synthetic Suite 30 to `src/utils/appFeatures.test.ts` (covering extraction, `wrong_beneficiary` rejection, `Today`/`Total` boundary safety, and fail-closed guards).
+- Verified `109/109` tests (`30` suites), `tsc --noEmit`, `compile_applet`, clean prod build `766ms` (`42` entries / `3,856.37 KiB`, `SW_CLEAN: true`, `hasPersonalScreenshot: false`). Original screenshot attachment was not accessible in the workspace; owner must re-test live on device. No push/publish.
+
+
+## [Master Prompt 044 & Prefix Update] — 2026-12-22
+- Added `src/utils/monthlySevaReminder.ts` (IST-anchored 29th/Feb-28 advance, 1st due, 2nd final schedule with leap-year & Dec→Jan rollover) and lazy `src/components/MonthlySevaReminderModal.tsx` (approved precached portrait, prominent `₹90`, MR/EN copy, polite disclaimer, `useDialogA11y`, strictly `X` & `Contribute Now`).
+- Wired session-only non-overlapping trigger into `src/App.tsx` (waits for `!showSplash`, `!isWhatsNewOpen`, and other dialogs; zero `localStorage` dismissal persistence) and one-shot `initialTab="donation"` + `onInitialTabConsumed` + `swami-kendra-open-donation` navigation in `src/components/MuhuratAndSevaMargView.tsx`.
+- Replaced `ShreeSwami` prefix with `SwamiDarbar` (`SwamiDarbar-DDMMYY-NNNN`) in `src/utils/donationAckNumber.ts`, `src/utils/donationPdfGenerator.ts` comments, and Suite 31 tests (preserving `swami_donation_ack_daily_seq_v1` counters, `Ref ID`, payment date parsing, privacy safeguards, and auto-fit receipt box).
+- Added Suite 32 (schedule boundaries, leap/non-leap Feb, Dec→Jan, IST midnight, MR/EN modal SSR & strictly 2 buttons, wiring/no-localStorage checks). Verified `116/116` tests (`32` suites), `tsc --noEmit`, `compile_applet`, prod build `805ms` (`44` precache entries / `3,875.73 KiB`, `+12.74 KiB`, `hasOldPrefix: false`, `hasTraceLeak: false`), `5/5` untouched protected SHA-256. No push/publish.
+
+
+## [Final Targeted Release Cleanup] — 2026-12-22
+- Removed temporary 23 Dec 2026 Seva reminder override from `src/App.tsx` (actual 29th/Feb-28, 1st, 2nd schedule preserved).
+- Removed temporary OCR diagnostic trace/debug code (`OcrDebugInfo`, `redactLineForDebug`, `summarizePassForDebug`, `onDebugInfo`, `emitDebug`, `passCount`, `marathiSafetyChecked`) from `src/utils/donationOcrEngine.ts` and diagnostic UI/state from `src/components/kendra/DonationView.tsx` (all OCR passes & fail-closed safety checks preserved).
+- Updated Suites 23, 24, and 32 in `src/utils/appFeatures.test.ts` to assert complete removal of temporary overrides/diagnostics.
+- Confirmed zero stray screenshots, sample receipts, or PDFs in `public/` & `dist/` (`3` approved `aistudio` + `2` approved `donation` files only). Verified `116/116` tests (`32` suites), `tsc --noEmit`, `compile_applet`, prod build `754ms` (`44` precache entries / `3,874.45 KiB`, `-1.28 KiB`, `foundBanned: []`, `swClean: true`), `5/5` untouched protected SHA-256. No push/publish.
+
+
+## [Master Prompt 047 — Final Brutal Release Audit] — 2026-12-22
+- Resolved **1 P1 defect**: added synchronous `pdfGeneratingRef` lock inside `handleGeneratePreview` (`src/components/kendra/DonationView.tsx`) preventing duplicate concurrent `2400×1600` Canvas + `jsPDF` runs on rapid double-click or double-Enter, with assertion in Suite 31 (`src/utils/appFeatures.test.ts`).
+- Confirmed **0 P0**, **0 direct dependency advisories** (`bun audit` live: 10 transitive — `cross-spawn` Windows-only, `ws` via unused `@google/genai`, build-time tools), `STATIC_SECURITY_HITS: []`, `MISSING_NOOPENER: []`, `DIST_BANNED_HITS: []`, `PRECACHE: 44 unique / 0 dup / ocrInPrecache: []`, `qrShaMatch: true`, `5/5` untouched protected SHA-256.
+- Explicitly documented `exactUpiPayeeName: null` (bank-returned display string not yet confirmed) and container limits (`NO_HEADLESS_BROWSER`, `NO_JSQR_INSTALLED`). Verdict: **`CONDITIONAL GO`**. No push/publish.

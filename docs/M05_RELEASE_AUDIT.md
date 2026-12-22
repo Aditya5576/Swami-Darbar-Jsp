@@ -199,3 +199,69 @@ All requested code improvements, root-cause notification fixes, offline safeguar
 - **UI & download hardening:** Removed obsolete pending-approval lock banner and locked submit label in `src/components/kendra/DonationView.tsx` (`SHA-256: 9d45cde558dbbcd362d69f24a58411d3cbcef6d872597ce6111f6124456b3bad`). Added `wrong_beneficiary` MR/EN error text. Hardened Blob PDF downloads (`rel="noopener"`, hidden anchor, 15s revocation window for mobile/installed PWA download managers). Retained `Payment Unverified` disclaimer, read-only amount & UTR, OCR rejection rules, and strictly on-device processing.
 - **Verification:** `105/105` tests (`29` suites, `0` failures — Suite 20 tests disabled gate fixture, Suite 28 tests activated official workflow + wrong-beneficiary rejection + MR/EN SSR + zero pending-lock text), `tsc --noEmit` PASS, `compile_applet` PASS, prod build `946ms`, `42` precache entries (`3,854.57 KiB`, `-1.12 KiB`, `dups: 0`, `hasPlain: true`, `hasBranded: false`, `swClean: true`), `6/6` protected SHA-256 unchanged (incl. `donationPdfGenerator.ts`).
 - **Remaining optional follow-up & manual QA:** Provide exact UPI app payee string for `exactUpiPayeeName` if desired; test live screenshot-to-PDF download inside installed Android/iOS PWAs and desktop browsers. No GitHub push or production publish performed.
+
+
+---
+
+## Master Prompt 038 — Google Pay Dark-Mode OCR Compatibility (2026-12-22)
+
+- **Scope & privacy:** Generalized Google Pay dark-mode OCR compatibility with zero hardcoded screenshot values and zero personal payment info/screenshots committed, precached, or stored in KT/tests.
+- **Attachment availability disclosure:** The user-referenced personal Google Pay dark-mode screenshot was **not attached/accessible** inside this workspace/session (`logs/media/` empty for this turn; `public/assets/aistudio/` holds only the 3 approved app/QR images). Live OCR execution against the exact original image must therefore be re-tested by the owner on device.
+- **Root causes identified from diagnostic (`gate: missing:amount`, `theme: dark`, `passes: 3`, `rupeeCrop: no`, `mrSafe: yes`):**
+  1. **Dark-mode Pass 2 lacked boosted contrast:** `donationOcrEngine.ts` ran `boostContrast: false` on Pass 2 when `themeKind === 'dark'`, repeating low-contrast inverted grayscale instead of a crisp high-contrast black-on-white pass.
+  2. **Top banner recovery band missed centered hero amounts:** `buildInvertedBannerCanvas(canvas, 0.36, 0.06)` only scanned the upper `6%–36%` with fixed `lum > 175`, which can clip/miss centered Google Pay dark-mode hero amounts on tall phones.
+  3. **Wide-tracked prefix word clipping in `tryCropVerifyRupeeAmount`:** Picking only `targetWord.bbox` dropped a space-separated `₹` / misread prefix glyph stored in the immediately preceding word box.
+  4. **Hero amount separated from `Completed` by action pill / date:** `extractAmountCandidates()` in `donationOcrParser.ts` only inspected `prev2`/`prev1`/`next1`, missing Google Pay layouts where `Pay again` / short badge text / date sits between a bare/misread hero amount and `Completed`.
+  5. **Payee prefix boundary bug:** `extractBeneficiaryName()` matched `to` without a separator boundary, risking false beneficiary extraction on words like `Today` or `Total`.
+- **Minimal generalized fixes:**
+  - `src/utils/donationOcrEngine.ts`: optional `lumThreshold = 175` on `buildInvertedBannerCanvas`; include adjacent 1–2 char left word box in `tryCropVerifyRupeeAmount`; enable `boostContrast: true` on Pass 2 for dark mode (keeping Pass 1 `softPreserve: themeKind === 'dark'` and mandatory Marathi safety scan intact); add targeted dark-mode centered-hero recovery strip (`0.14–0.56`, `lum > 155`) only when `missing:amount` persists.
+  - `src/utils/donationOcrParser.ts`: added `isGooglePayHeroSlot` guard (requires `Completed`/`Payment successful`/`यशस्वी` within `next1..next3`, no intervening excluded balance/reward line, and valid hero lead like `Pay again` or payee header or date/time), added `T` misread glyph variant (always `needsGlyphVerification: true`), extended `rowHeroMatch` lookahead to `i + 4`, and required `(?:[:\-]\s*|\s+)` after payee prefixes in `extractBeneficiaryName()`.
+- **Verification (sanitized synthetic fixtures only — Suite 30):**
+  - Synthetic Google Pay dark-mode fixtures (explicit `₹`, dropped `₹`, `F`/`Z`/`T` prefixes, fused digit resolved via crop verify) extract all 4 mandatory fields cleanly; unrelated synthetic beneficiary is rejected with `wrong_beneficiary` by `validateDonorSubmission()`; `Today`/`Total` no longer trigger false beneficiary matches; `Pay again` without confirmation, excluded intervening `Balance`, conflicting amounts (`amount_conflict`), and `Payment pending` all still fail closed.
+  - `npm test`: **`109/109` (`30` suites, `0` failures)**; `tsc --noEmit` (`lint_applet`): PASS; `compile_applet`: PASS; clean prod build: **`766ms`**, **`42` entries (`3,856.37 KiB`)**, `dups: 0`, `hasPlain: true`, `hasBranded: false`, `hasPersonalScreenshot: false`, `swClean: true`; **`PROTECTED_OK: 6/6`**; `DonationView.tsx` unchanged (`SHA-256: 9d45cde558dbbcd362d69f24a58411d3cbcef6d872597ce6111f6124456b3bad`).
+- **Remaining limitation:** Live on-device OCR test against the owner's actual Google Pay dark-mode screenshot (and verifying that unrelated beneficiary blocks PDF download in real use) remains pending owner QA. No GitHub push or production publish performed.
+
+
+---
+
+## Master Prompt 044 & Prefix Update — Monthly ₹90 Seva Reminder & `SwamiDarbar-DDMMYY-NNNN` (2026-12-22)
+
+- **Monthly ₹90 Seva Reminder (`src/utils/monthlySevaReminder.ts`, `src/components/MonthlySevaReminderModal.tsx`):**
+  - Schedule anchored to `Asia/Kolkata` via existing `getIndiaCivilDateParts()`: **29th** (or **Feb 28** in non-leap years) advance reminder for upcoming month (incl. Dec→Jan rollover), **1st** due reminder for current month, **2nd** final reminder for current month, `null` on all other dates.
+  - Wired into `src/App.tsx` with session-only `sevaReminderCheckedRef` (reappears on each fresh app opening on eligible dates even if previously dismissed, never repeats within the same session, zero `localStorage` dismissal persistence) and waits until `!showSplash && !isWhatsNewOpen && !isSearchOpen && !isNotificationOpen && !isOfflineVaultOpen && selectedDay === null`.
+  - Devotional MR/EN modal uses existing Workbox-precached approved portrait (`DONATION_SWAMI_PORTRAIT_URL`), prominent `₹90`, target month/year, polite already-contributed disclaimer, `useDialogA11y` (LIFO Back/Escape/focus trap), and strictly **2 actions** (`X` dismiss & `Contribute Now` → Kendra official Donation QR via `initialTab="donation"` + `onInitialTabConsumed` + `swami-kendra-open-donation` event).
+- **Acknowledgement Prefix Update (`SwamiDarbar-DDMMYY-NNNN`):**
+  - Replaced `ShreeSwami` with `SwamiDarbar` in `src/utils/donationAckNumber.ts` (`DONATION_ACK_PREFIX` & `parseDonationAckSequence`), `src/utils/donationPdfGenerator.ts` comments (filename dynamically uses `ackNumber`), and Suite 31 tests. Preserved `swami_donation_ack_daily_seq_v1` storage key/counters, independent `Ref ID`, payment date logic, privacy safeguards, and auto-fit top-right box (`ackBoxW=492`, `while (ackNumFont > 17 && width > ackBoxW - 34)`).
+- **Verification & Performance:**
+  - `npm test`: **`116/116` (`32` suites, `0` failures)** (incl. updated Suite 31 & new Suite 32); `tsc --noEmit` (`lint_applet`): PASS; `compile_applet`: PASS; clean prod build: **`805ms`**, **`44` precache entries (`3,875.73 KiB`, `+12.74 KiB` / `+0.3%` vs `3,862.99 KiB` baseline, `MonthlySevaReminderModal` lazy chunk `7.86 kB` / `2.45 kB` gzip)**, `dups: 0`, `hasPlain: true`, `hasBranded: false`, `hasPortrait: true`, `hasTraceLeak: false`, `hasOldPrefix: false`, `swClean: true` (only Workbox denylist `/^\/ocr\//`), **`UNTOUCHED_PROTECTED_OK: 5/5`**.
+- **Remaining limitation:** No headless browser/device binary exists in the container — visual alignment of `SwamiDarbar-DDMMYY-NNNN` inside the generated PDF, live MR/EN modal rendering across mobile/tablet/desktop viewports, and fresh-reload behavior should be spot-checked on device before release. No GitHub push or production publish performed.
+
+---
+
+## Final Targeted Release Cleanup (2026-12-22)
+
+- **Removed temporary code (zero unrelated refactoring or asset deletions):**
+  - `src/App.tsx`: removed temporary 23 Dec 2026 Seva reminder override (`IS_DEV_BUILD`, `TEMP_SEVA_REMINDER_TEST_DATE`, `TEMP_SEVA_REMINDER_PREVIEW_INSTANT`, unused `getIndiaCivilDateParts` import, override branch). Real recurring schedule (29th / Feb 28 non-leap advance, 1st due, 2nd final) preserved untouched.
+  - `src/utils/donationOcrEngine.ts`: removed `OcrDebugInfo`, `redactLineForDebug`, `summarizePassForDebug`, `onDebugInfo`, `debugTraceParts`, `wantTrace`, `emitDebug`, `passCount`, and `marathiSafetyChecked`. All OCR passes, `runMandatoryMarathiSafetyCheck`, dark-mode recovery, crop verification, and consensus checks preserved intact.
+  - `src/components/kendra/DonationView.tsx`: removed `ocrDebugInfo` state, `onDebugInfo` callback, `describeOcrRejectionReason`/`OcrDebugInfo` imports, and the dev OCR diagnostic / redacted trace UI block.
+  - `src/utils/appFeatures.test.ts`: updated Suites 23, 24, and 32 to assert removal of temporary diagnostic/override code while keeping all functional and safety assertions.
+- **Asset & artifact audit:** Zero unnecessary screenshots, sample receipts, or PDFs exist in `public/` or `dist/` (`public/assets/aistudio/` & `dist/assets/aistudio/` contain only the 3 approved files; `public/assets/donation/` & `dist/assets/donation/` contain only the 2 approved portrait/watermark crops; `pdfCountPub: 0`, `pdfCountDist: 0`).
+- **Verification:** `116/116` tests (`32` suites, `0` failures), `tsc --noEmit` PASS, `compile_applet` PASS, clean prod build **`754ms`**, **`44` precache entries (`3,874.45 KiB`, `-1.28 KiB`)**, `dups: 0`, `swClean: true`, `foundBanned: []`, `hasPlain: true`, `hasBranded: false`, `hasPortrait: true`, **`5/5` untouched protected SHA-256**.
+- **Remaining release blockers:** No code/build blockers. Pending owner final approval + manual real-device spot checks (`SwamiDarbar-DDMMYY-NNNN` PDF alignment, mobile/PWA download, live Google Pay dark-mode screenshot check, and `exactUpiPayeeName` if desired; plus verifying GitHub history/remote excludes any older uploads). No GitHub push or production publish performed.
+
+---
+
+## Master Prompt 047 — Final Brutal Release Audit & Resolution (2026-12-22)
+
+- **Verdict:** **`CONDITIONAL GO`** *(zero P0 defects, 1 P1 resolved cleanly, awaiting owner manual real-device QA, exact UPI payee confirmation, external backups & GitHub history diff review; NO push/publish).*
+- **Confirmed Defects & Findings:**
+  - **P0:** None.
+  - **P1 (Resolved — `DonationView.tsx`, `appFeatures.test.ts` Suite 31):** `handleGeneratePreview` relied only on async React state (`pdfGenerating`) without a synchronous ref lock, allowing rapid double-click / double-Enter to launch concurrent `2400×1600` Canvas + `jsPDF` builds. Added minimal `pdfGeneratingRef` guard (`finally` reset) + regression test.
+  - **P2 (Non-blocking / Pending Owner Input):**
+    - `exactUpiPayeeName` remains **`null`** — owner confirmed Darbar QR ownership (`Getepay.gvi.SB0354302@vvsbbank`), **not** the exact bank-returned UPI display string. `isWrongBeneficiaryDetected()` blocks identifiable unrelated payees while relying on Darbar/Getepay/VVSB tokens until supplied.
+    - `bun audit` (live): `10` transitive advisories (`0` direct; `1` critical Windows-only `cross-spawn@7.0.6`, `3` high incl. `ws@8.22.0` via unused `@google/genai`, `6` moderate build-time tools). No blind dependency upgrades performed.
+    - `ABHYASIKA_INFO.posterAvailable = false` (honest absent-poster flag; no broken `<img>`).
+    - `onlineSevaMeetUrl` double `/meet/meet/` path inside protected `calendar2026Data.ts` awaits owner verification.
+- **Verification Split:**
+  - **Automated & Static (Verified):** `116/116` tests (`32` suites, `0` failures), `tsc --noEmit` PASS, `compile_applet` PASS, clean prod build **`803ms`**, **`44` unique precache entries (`3,874.50 KiB`, `0` dup, `ocrInPrecache: []`, `swClean: true`, `leaks: []`)**, `STATIC_SECURITY_HITS: []`, `MISSING_NOOPENER: []`, `pdfCountPub: 0`, `pdfCountDist: 0`, `qrShaMatch: true` (`SHA-256: 136cc54dcd7600d7e111f029b78f157d74a07db8ca2d1b91a9883808a8ac9340`, `900×900`, `1,430 B`), **`5/5` untouched protected SHA-256**, `HAS_DOT_GIT: false`, `HAS_DOT_ENV: false`.
+  - **Unverified in container:** `NO_HEADLESS_BROWSER`, `NO_JSQR_INSTALLED` (re-verified QR via byte-identical SHA-256 against prior 16/16 `jsQR` decode). Real Android/iOS/desktop rendering, camera QR scanning, live Google Pay dark-mode screenshot OCR, real-device PDF downloads (`SwamiDarbar-DDMMYY-NNNN` alignment), standalone PWA install/update cycle, and closed-app OS notification behavior require manual owner QA.
