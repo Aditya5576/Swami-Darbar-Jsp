@@ -29,19 +29,36 @@ import {
   getMonthlySevaReminder,
   type MonthlySevaReminderInfo,
 } from './utils/monthlySevaReminder';
+import {
+  getIntentionalScrollBehavior,
+  isEditableElementFocused,
+  isVirtualKeyboardLikelyOpen,
+  scrollContainerInstant,
+} from './utils/scrollNav';
 
 // Subtle fade transition keeps every tab switch calm and stable (no horizontal bounce)
 const NAV_TRANSITION_CLASS = 'nav-transition-fade';
 
+function retryLazyImport<T>(loader: () => Promise<T>): () => Promise<T> {
+  return () =>
+    loader().catch(err => {
+      return new Promise<T>((resolve, reject) => {
+        setTimeout(() => {
+          loader().then(resolve).catch(() => reject(err));
+        }, 250);
+      });
+    });
+}
+
 // Reusable chunk loaders enable zero-spinner intent prefetch on touch/hover and smart idle warm-up
-const loadFestivalsView = () => import('./components/FestivalsView');
-const loadSaramrutView = () => import('./components/SaramrutView');
-const loadNityaSevaView = () => import('./components/NityaSevaView');
-const loadMuhuratView = () => import('./components/MuhuratAndSevaMargView');
+const loadFestivalsView = retryLazyImport(() => import('./components/FestivalsView'));
+const loadGranthSangrahView = retryLazyImport(() => import('./components/GranthSangrahView'));
+const loadNityaSevaView = retryLazyImport(() => import('./components/NityaSevaView'));
+const loadMuhuratView = retryLazyImport(() => import('./components/MuhuratAndSevaMargView'));
 
 const TAB_PREFETCHERS: Partial<Record<MainTabType, () => Promise<unknown>>> = {
   festivals: loadFestivalsView,
-  saramrut: loadSaramrutView,
+  saramrut: loadGranthSangrahView,
   nitya_seva: loadNityaSevaView,
   muhurat_info: loadMuhuratView,
 };
@@ -63,8 +80,8 @@ function prefetchTabChunk(tab: MainTabType) {
 const FestivalsView = lazy(() =>
   loadFestivalsView().then(m => ({ default: m.FestivalsView }))
 );
-const SaramrutView = lazy(() =>
-  loadSaramrutView().then(m => ({ default: m.SaramrutView }))
+const GranthSangrahView = lazy(() =>
+  loadGranthSangrahView().then(m => ({ default: m.GranthSangrahView }))
 );
 const NityaSevaView = lazy(() =>
   loadNityaSevaView().then(m => ({ default: m.NityaSevaView }))
@@ -125,6 +142,14 @@ function AppContent() {
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
   const [activeSevaReminder, setActiveSevaReminder] = useState<MonthlySevaReminderInfo | null>(null);
   const [kendraOpenDonation, setKendraOpenDonation] = useState(false);
+  const [kendraLaunchTab, setKendraLaunchTab] = useState<import('./components/MuhuratAndSevaMargView').KendraTabId | null>(null);
+  const [sevaLaunchTarget, setSevaLaunchTarget] = useState<{
+    tab: import('./components/NityaSevaView').NityaSevaViewId;
+    key: number;
+  } | null>(null);
+  const [granthLaunchTarget, setGranthLaunchTarget] = useState<
+    import('./components/GranthSangrahView').GranthLaunchTarget | null
+  >(null);
   const sevaReminderCheckedRef = useRef(false);
   const [storageRevision, setStorageRevision] = useState(0);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
@@ -139,16 +164,21 @@ function AppContent() {
     return () => window.removeEventListener(PERSONAL_DATA_RESTORED_EVENT, handleDataRestored);
   }, []);
 
-  const scrollAppToTop = useCallback((behavior: ScrollBehavior = 'smooth') => {
+  const scrollAppToTop = useCallback((behavior?: ScrollBehavior) => {
+    const resolved = behavior ?? getIntentionalScrollBehavior();
+    if (resolved === 'instant' || resolved === 'auto') {
+      scrollContainerInstant(0, scrollContainerRef.current);
+      return;
+    }
     const container = scrollContainerRef.current;
     if (container) {
       if (container.scrollTop > 8) {
-        container.scrollTo({ top: 0, behavior });
+        container.scrollTo({ top: 0, behavior: resolved });
       }
       return;
     }
     if (typeof window !== 'undefined' && window.scrollY > 8) {
-      window.scrollTo({ top: 0, behavior });
+      window.scrollTo({ top: 0, behavior: resolved });
     }
   }, []);
 
@@ -168,7 +198,7 @@ function AppContent() {
         if (nextTab === 'nitya_seva' && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('swami-nitya-seva-reset-home'));
         }
-        scrollAppToTop('smooth');
+        scrollAppToTop();
         return;
       }
       if (activeTab === 'calendar' && scrollContainerRef.current) {
@@ -176,17 +206,13 @@ function AppContent() {
       }
       prefetchTabChunk(nextTab);
       const restoreCalendarScroll = nextTab === 'calendar' ? calendarScrollTopRef.current : 0;
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = restoreCalendarScroll;
-      }
+      scrollContainerInstant(restoreCalendarScroll, scrollContainerRef.current);
       startTransition(() => {
         setActiveTab(nextTab);
       });
       if (nextTab === 'calendar' && restoreCalendarScroll > 0 && typeof window !== 'undefined') {
         window.requestAnimationFrame(() => {
-          if (scrollContainerRef.current) {
-            scrollContainerRef.current.scrollTop = restoreCalendarScroll;
-          }
+          scrollContainerInstant(restoreCalendarScroll, scrollContainerRef.current);
         });
       }
     },
@@ -199,26 +225,48 @@ function AppContent() {
     handleTabChange('calendar');
   });
 
-  // Guard against iOS Safari / standalone PWA outer-viewport scroll drift when virtual keyboard opens/closes
+  // Guard against iOS Safari / standalone PWA outer-viewport scroll drift ONLY after
+  // keyboard dismissal — never fight WebKit's visualViewport pan while an input is focused.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const snapOuterViewport = () => {
+    let settleTimer: number | null = null;
+
+    const snapOuterViewportIfIdle = () => {
+      if (isEditableElementFocused() || isVirtualKeyboardLikelyOpen()) return;
       if (window.scrollY !== 0 || window.scrollX !== 0) {
-        window.scrollTo(0, 0);
+        try {
+          window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+        } catch {
+          window.scrollTo(0, 0);
+        }
       }
     };
-    const handleFocusOut = () => {
-      window.setTimeout(snapOuterViewport, 60);
+
+    const scheduleSettleSnap = (delayMs = 120) => {
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = null;
+        snapOuterViewportIfIdle();
+      }, delayMs);
     };
-    window.addEventListener('scroll', snapOuterViewport, { passive: true });
+
+    const handleFocusOut = () => {
+      // Wait briefly so switching directly between fields (e.g., Name -> City) never snaps mid-focus.
+      scheduleSettleSnap(140);
+    };
+
+    const handleViewportResize = () => {
+      if (!isEditableElementFocused() && !isVirtualKeyboardLikelyOpen()) {
+        scheduleSettleSnap(60);
+      }
+    };
+
     window.addEventListener('focusout', handleFocusOut);
-    window.visualViewport?.addEventListener('resize', snapOuterViewport);
-    window.visualViewport?.addEventListener('scroll', snapOuterViewport);
+    window.visualViewport?.addEventListener('resize', handleViewportResize);
     return () => {
-      window.removeEventListener('scroll', snapOuterViewport);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
       window.removeEventListener('focusout', handleFocusOut);
-      window.visualViewport?.removeEventListener('resize', snapOuterViewport);
-      window.visualViewport?.removeEventListener('scroll', snapOuterViewport);
+      window.visualViewport?.removeEventListener('resize', handleViewportResize);
     };
   }, []);
 
@@ -488,19 +536,29 @@ function AppContent() {
               />
             )}
 
-            {activeTab === 'saramrut' && <SaramrutView key={`saramrut-${storageRevision}`} />}
+            {activeTab === 'saramrut' && (
+              <GranthSangrahView
+                key={`granth-${storageRevision}`}
+                launchTarget={granthLaunchTarget}
+                onLaunchHandled={() => setGranthLaunchTarget(null)}
+              />
+            )}
 
             {activeTab === 'nitya_seva' && (
               <NityaSevaView
-                key={`seva-${storageRevision}`}
+                key={`seva-${storageRevision}-${sevaLaunchTarget?.key ?? 0}`}
+                initialTab={sevaLaunchTarget?.tab ?? 'home'}
                 onOpenOfflineVault={() => setIsOfflineVaultOpen(true)}
               />
             )}
 
             {activeTab === 'muhurat_info' && (
               <MuhuratAndSevaMargView
-                initialTab={kendraOpenDonation ? 'donation' : 'home'}
-                onInitialTabConsumed={handleClearKendraDonationFlag}
+                initialTab={kendraLaunchTab ?? (kendraOpenDonation ? 'donation' : 'home')}
+                onInitialTabConsumed={() => {
+                  setKendraLaunchTab(null);
+                  handleClearKendraDonationFlag();
+                }}
               />
             )}
           </Suspense>
@@ -588,6 +646,23 @@ function AppContent() {
             currentYear={currentYear}
             onClose={() => setIsSearchOpen(false)}
             onSelectDay={setSelectedDay}
+            onSelectGranth={(granthId, sectionId, adhyayId) => {
+              setGranthLaunchTarget({
+                granthId,
+                sectionId: sectionId ?? null,
+                adhyayId: adhyayId ?? null,
+                requestKey: Date.now(),
+              });
+              handleTabChange('saramrut');
+            }}
+            onSelectSevaTab={tab => {
+              setSevaLaunchTarget({ tab, key: Date.now() });
+              handleTabChange('nitya_seva');
+            }}
+            onSelectKendraTab={tab => {
+              setKendraLaunchTab(tab);
+              handleTabChange('muhurat_info');
+            }}
           />
         )}
 

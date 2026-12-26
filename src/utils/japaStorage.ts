@@ -237,3 +237,47 @@ export function saveJapaFeedbackPrefs(prefs: JapaFeedbackPrefs): void {
     // Non-critical UI preference — never block counting
   }
 }
+
+const DEVANAGARI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'] as const;
+
+export function formatJapaNumber(value: number, language: 'mr' | 'en'): string {
+  const safe = Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const formatted = safe.toLocaleString('en-IN');
+  if (language === 'mr') {
+    return formatted.replace(/\d/g, digit => DEVANAGARI_DIGITS[Number(digit)] ?? digit);
+  }
+  return formatted;
+}
+
+export interface FormattedCompletedMalas {
+  countText: string;
+  labelText: string;
+  fullText: string;
+}
+
+/**
+ * Natural Marathi/English singular & plural labels for completed malas:
+ * - 0 -> "० माळा पूर्ण" / "0 Malas Completed"
+ * - 1 -> "१ माळ पूर्ण" / "1 Mala Completed"
+ * - 2+ -> "२ माळा पूर्ण" / "2 Malas Completed"
+ */
+export function formatCompletedMalasLabel(
+  totalMalas: number,
+  language: 'mr' | 'en'
+): FormattedCompletedMalas {
+  const safe = Number.isSafeInteger(totalMalas) && totalMalas >= 0 ? totalMalas : 0;
+  const countText = formatJapaNumber(safe, language);
+  const labelText =
+    language === 'mr'
+      ? safe === 1
+        ? 'माळ पूर्ण'
+        : 'माळा पूर्ण'
+      : safe === 1
+      ? 'Mala Completed'
+      : 'Malas Completed';
+  return {
+    countText,
+    labelText,
+    fullText: `${countText} ${labelText}`,
+  };
+}

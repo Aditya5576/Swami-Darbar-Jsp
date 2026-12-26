@@ -36,3 +36,5 @@
 - Persistence contracts & safety audit: `docs/STORAGE_AND_API_AUDIT.md`
 - Roadmap & handover protocol: `docs/MILESTONE_TRACKER.md`, `docs/AI_HANDOVER.md`
 - Plain-language overview: `docs/EXPLAINME.md`
+- **MP060 Keyboard & Performance Invariants (2026-12-25):** Never call `window.scrollTo(0, 0)` on `visualViewport.scroll`/`resize` while an editable input is focused (`isEditableElementFocused()` / `isVirtualKeyboardLikelyOpen()` in `src/utils/scrollNav.ts`); keep editable inputs at `text-base` (`16px`) with `scroll-my-16`/`scroll-my-20` to prevent iOS/iPad auto-zoom; keep sticky reader bars & `BottomNav` free of live `backdrop-blur-*`; drive reader progress bars via GPU `scaleX` refs (zero scroll re-renders); keep `CalendarView`/`FestivalsView` memoized and `SearchModal` deferred via `useDeferredValue`. All 16 devotional icons (`src/components/icons/DevotionalIcons.tsx`) are offline inline SVGs; `॥ जय अन्नपूर्णा माता आरती ॥` sits at `sections[1]` in `darbar-1030-naivedya-aarti`.
+

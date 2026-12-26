@@ -1,6 +1,12 @@
 import React from 'react';
-import { Calendar, Sparkles, BookOpen, Compass, ScrollText } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  PanchangCalendarIcon,
+  SacredDiyaIcon,
+  SacredPothiIcon,
+  TempleBellIcon,
+  TempleIcon,
+} from './icons/DevotionalIcons';
 
 export type MainTabType = 'calendar' | 'festivals' | 'saramrut' | 'nitya_seva' | 'muhurat_info';
 
@@ -21,27 +27,27 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     {
       id: 'calendar' as MainTabType,
       label: t('navCalendar'),
-      icon: Calendar,
+      icon: PanchangCalendarIcon,
     },
     {
       id: 'festivals' as MainTabType,
       label: t('navFestivals'),
-      icon: Sparkles,
+      icon: TempleBellIcon,
     },
     {
       id: 'saramrut' as MainTabType,
       label: t('navSaramrut'),
-      icon: ScrollText,
+      icon: SacredPothiIcon,
     },
     {
       id: 'nitya_seva' as MainTabType,
       label: t('navSeva'),
-      icon: BookOpen,
+      icon: SacredDiyaIcon,
     },
     {
       id: 'muhurat_info' as MainTabType,
       label: t('navGurupith'),
-      icon: Compass,
+      icon: TempleIcon,
     },
   ];
 
@@ -54,7 +60,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     <nav
       id="app-bottom-nav"
       aria-label="Bottom Navigation"
-      className="relative shrink-0 z-30 bg-white/95 backdrop-blur-xs border-t border-orange-200/80 shadow-[0_-4px_16px_-6px_rgba(124,45,18,0.12)] pb-[env(safe-area-inset-bottom)] pl-[max(0.25rem,env(safe-area-inset-left))] pr-[max(0.25rem,env(safe-area-inset-right))]"
+      className="relative shrink-0 z-30 bg-white/[0.98] border-t border-orange-200/80 shadow-[0_-4px_16px_-6px_rgba(124,45,18,0.12)] pb-[env(safe-area-inset-bottom)] pl-[max(0.25rem,env(safe-area-inset-left))] pr-[max(0.25rem,env(safe-area-inset-right))]"
     >
       <div className="relative max-w-lg md:max-w-2xl mx-auto px-1 py-1 sm:py-1.5">
         {/* Smooth GPU-translated sliding active pill + subtle saffron top accent */}
@@ -86,7 +92,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 onPointerEnter={() => onPrefetchTab?.(tab.id)}
                 onTouchStart={() => onPrefetchTab?.(tab.id)}
                 onFocus={() => onPrefetchTab?.(tab.id)}
-                className={`min-h-[50px] sm:min-h-[52px] min-w-0 flex flex-col items-center justify-center py-1 px-0.5 rounded-2xl transition-colors duration-150 active:scale-[0.96] motion-reduce:transition-none cursor-pointer touch-manipulation ${
+                className={`min-h-[54px] sm:min-h-[56px] min-w-0 flex flex-col items-center justify-center py-1 px-0.5 rounded-2xl transition-colors duration-150 active:scale-[0.96] motion-reduce:transition-none cursor-pointer touch-manipulation ${
                   isActive
                     ? 'text-orange-800 font-extrabold'
                     : 'text-slate-500 hover:text-orange-900 font-medium'
@@ -99,12 +105,12 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 >
                   <Icon
                     aria-hidden="true"
-                    className={`w-[19px] h-[19px] sm:w-5 sm:h-5 ${
-                      isActive ? 'stroke-[2.3]' : 'stroke-[1.85]'
+                    className={`w-[21px] h-[21px] sm:w-[22px] sm:h-[22px] ${
+                      isActive ? 'text-orange-700' : ''
                     }`}
                   />
                 </span>
-                <span className="text-[10.5px] sm:text-[11px] leading-tight mt-0.5 whitespace-nowrap truncate max-w-full text-center tracking-[-0.01em]">
+                <span className="text-[10px] sm:text-[11px] leading-[1.15] mt-0.5 max-w-full text-center tracking-[-0.01em] break-words">
                   {tab.label}
                 </span>
               </button>

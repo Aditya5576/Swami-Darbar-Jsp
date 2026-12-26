@@ -670,7 +670,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                       type="time"
                       value={settings.time}
                       onChange={e => handleChangeTime(e.target.value)}
-                      className="min-h-[44px] px-2.5 py-1.5 text-base sm:text-xs font-black rounded-xl border border-orange-300 bg-white text-orange-950 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                      className="min-h-[44px] px-2.5 py-1.5 text-base font-black rounded-xl border border-orange-300 bg-white text-orange-950 scroll-my-16 focus:outline-none focus:ring-2 focus:ring-orange-500"
                     />
                   </div>
                 </div>
@@ -914,7 +914,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                             setSelectedMinutes(parseInt(e.target.value, 10) || 15);
                           }
                         }}
-                        className="w-24 sm:w-28 min-h-[44px] px-2.5 py-1.5 text-base sm:text-sm font-bold rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                        className="w-24 sm:w-28 min-h-[44px] px-2.5 py-1.5 text-base font-bold rounded-xl border border-slate-300 bg-white text-slate-900 scroll-my-16 focus:outline-none focus:ring-2 focus:ring-orange-500"
                       />
                       <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">{t('minutes')}</span>
                     </div>

@@ -127,8 +127,8 @@ export const DARBAR_AARTI_DOCUMENTS: DevotionalDocumentItem[] = [
     id: 'darbar-1030-naivedya-aarti',
     titleMr: 'सकाळी १०:३० वाजताची नैवेद्य आरती',
     titleEn: '10:30 AM Naivedya & Evening Aartis',
-    subtitleMr: 'नैवेद्य आरती, सायंकाळच्या आरत्या, मंत्रपुष्पांजली, जयजयकार व सद्गुरू प्रार्थना',
-    subtitleEn: 'Morning Naivedya, Evening Aartis, Mantrapushpanjali, Jayjaykar & Sadguru Prarthana',
+    subtitleMr: 'नैवेद्य आरती, अन्नपूर्णा माता आरती, सायंकाळच्या आरत्या, मंत्रपुष्पांजली, जयजयकार व सद्गुरू प्रार्थना',
+    subtitleEn: 'Morning Naivedya, Annapurna Mata Aarti, Evening Aartis, Mantrapushpanjali, Jayjaykar & Sadguru Prarthana',
     timingLabelMr: 'सकाळी १०:३० वा. व सायंकाळ',
     timingLabelEn: '10:30 AM & Evening',
     sections: [
@@ -143,6 +143,19 @@ export const DARBAR_AARTI_DOCUMENTS: DevotionalDocumentItem[] = [
 समाधिसुख ते भोगुनी बोले धन्य स्वामीवर्या रे ।।२।।`,
           `जाणसी मनीचे सर्व समर्था विनवू किती भवहरा रे ।
 इतुके देई दीन दयाळा नच तव पद अंतरा रे ।।३।।`,
+        ],
+      },
+      {
+        heading: '॥ जय अन्नपूर्णा माता आरती ॥',
+        verses: [
+          `जय अन्नपूर्णा माता, जय अन्नपूर्णा माता ।
+भक्तांच्या घरी तू, नांदते सर्वदा ॥ ध्रु ॥`,
+          `काशीपुरात वसते, शंकराला अन्न देते ।
+भुकेल्याची भूक भागवते, तूच खरी माता ॥ १ ॥`,
+          `हातात तुझ्या पळी, अमृताचा घास भरली ।
+जो येईल दारी तुझ्या, उपाशी न परते कधी ॥ २ ॥`,
+          `लाल पैठणी नेसली, सोन्याचा मुकुट घातला ।
+भक्तांवर कृपा कराया, जयसिंगपूरा आली ॥ ३ ॥`,
         ],
       },
       {

@@ -12,6 +12,7 @@ import {
 import { toMarathiDigits } from '../data/saramrut';
 import { useLanguage } from '../context/LanguageContext';
 import { templeSound } from '../utils/audioChime';
+import { scrollContainerInstant, scrollElementToStartInstant } from '../utils/scrollNav';
 import {
   StotraReaderFontSize,
   StotraReaderPrefs,
@@ -221,14 +222,12 @@ export const StotraSangrahView: React.FC = () => {
     }
     setSelectedStotraId(id);
     setShowAppearancePanel(false);
-    window.requestAnimationFrame(() => {
-      const scrollContainer = document.getElementById('app-scroll-container');
-      if (scrollContainer) {
-        scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        readerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
+    const scrollContainer = document.getElementById('app-scroll-container');
+    if (scrollContainer) {
+      scrollContainerInstant(0, scrollContainer);
+    } else {
+      scrollElementToStartInstant(readerTopRef.current);
+    }
   };
 
   const handleRingBell = () => {
@@ -260,7 +259,7 @@ export const StotraSangrahView: React.FC = () => {
       >
         {/* Compact Reader Toolbar — sticks cleanly below Header inside #app-scroll-container */}
         <div
-          className={`sticky top-0 z-20 rounded-t-2xl sm:rounded-t-3xl backdrop-blur-md border-b px-3 py-2 sm:px-4 sm:py-2.5 ${themeStyle.topBar}`}
+          className={`sticky top-0 z-20 rounded-t-2xl sm:rounded-t-3xl border-b px-3 py-2 sm:px-4 sm:py-2.5 ${themeStyle.topBar}`}
         >
           <div className="flex items-center justify-between gap-2">
             <button
@@ -606,7 +605,7 @@ export const StotraSangrahView: React.FC = () => {
                 : 'Search Stotra or Mantra (Kalabhairava, Atharvashirsha, Saraswati, Mahalakshmi, Swami Stavan...)'
             }
             aria-label={language === 'mr' ? 'स्तोत्र शोधा' : 'Search Stotras'}
-            className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-orange-50/50 border border-orange-200/80 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-colors"
+            className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-orange-50/50 border border-orange-200/80 text-base text-slate-900 placeholder:text-slate-400 scroll-my-16 focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-colors"
           />
           {searchQuery && (
             <button

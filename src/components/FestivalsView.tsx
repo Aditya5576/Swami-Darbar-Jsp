@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { DayData } from '../types/calendar';
 import { getMonthDays, SUPPORTED_YEARS } from '../utils/calendarLogic';
 import { useLanguage } from '../context/LanguageContext';
@@ -56,42 +56,53 @@ export const FestivalsView: React.FC<FestivalsViewProps> = ({
     if (onChangeYear) onChangeYear(y);
   };
 
-  const dec2026ByDay = new Map<number, DayData>();
-  if (activeYear === 2026) {
-    for (const d of getMonthDays(12, 2026)) {
-      dec2026ByDay.set(d.dayOfMonth, d);
-    }
-  }
-
-  const allDaysWithEvents: DayData[] = [];
-  for (let m = 1; m <= 12; m++) {
-    const days = getMonthDays(m, activeYear);
-    for (const d of days) {
-      if (
-        d.festivals.length > 0 ||
-        d.isSwamiSpecial ||
-        d.isEkadashi ||
-        d.isSankashti ||
-        d.isPournima ||
-        d.isAmavasya ||
-        d.isGuruPushya
-      ) {
-        allDaysWithEvents.push(d);
+  const dec2026ByDay = useMemo(() => {
+    const map = new Map<number, DayData>();
+    if (activeYear === 2026) {
+      for (const d of getMonthDays(12, 2026)) {
+        map.set(d.dayOfMonth, d);
       }
     }
-  }
+    return map;
+  }, [activeYear]);
 
-  const filteredDays = allDaysWithEvents.filter(d => {
-    if (activeFilter === 'all') return true;
-    if (activeFilter === 'swami') return d.isSwamiSpecial || d.festivals.some(f => f.category === 'swami');
-    if (activeFilter === 'ekadashi') return isEkadashiEventDay(d);
-    if (activeFilter === 'sankashti') return d.isSankashti || d.festivals.some(f => f.category === 'sankashti');
-    if (activeFilter === 'pournima_amavasya') return d.isPournima || d.isAmavasya;
-    if (activeFilter === 'gurupushya') return d.isGuruPushya || d.festivals.some(f => f.category === 'gurupushya');
-    return true;
-  });
+  const allDaysWithEvents = useMemo<DayData[]>(() => {
+    const out: DayData[] = [];
+    for (let m = 1; m <= 12; m++) {
+      const days = getMonthDays(m, activeYear);
+      for (const d of days) {
+        if (
+          d.festivals.length > 0 ||
+          d.isSwamiSpecial ||
+          d.isEkadashi ||
+          d.isSankashti ||
+          d.isPournima ||
+          d.isAmavasya ||
+          d.isGuruPushya
+        ) {
+          out.push(d);
+        }
+      }
+    }
+    return out;
+  }, [activeYear]);
 
-  const ekadashiCount = allDaysWithEvents.filter(isEkadashiEventDay).length;
+  const filteredDays = useMemo(() => {
+    return allDaysWithEvents.filter(d => {
+      if (activeFilter === 'all') return true;
+      if (activeFilter === 'swami') return d.isSwamiSpecial || d.festivals.some(f => f.category === 'swami');
+      if (activeFilter === 'ekadashi') return isEkadashiEventDay(d);
+      if (activeFilter === 'sankashti') return d.isSankashti || d.festivals.some(f => f.category === 'sankashti');
+      if (activeFilter === 'pournima_amavasya') return d.isPournima || d.isAmavasya;
+      if (activeFilter === 'gurupushya') return d.isGuruPushya || d.festivals.some(f => f.category === 'gurupushya');
+      return true;
+    });
+  }, [allDaysWithEvents, activeFilter]);
+
+  const ekadashiCount = useMemo(
+    () => allDaysWithEvents.filter(isEkadashiEventDay).length,
+    [allDaysWithEvents]
+  );
 
   return (
     <div className="space-y-3 sm:space-y-4 max-w-full">

@@ -3,6 +3,7 @@ import { GURUPITH_INFO } from '../data/calendar2026Data';
 import { DARBAR_ACK_CONSTANTS } from '../data/kendraData';
 import { useLanguage } from '../context/LanguageContext';
 import { useBackLayer } from '../utils/navigationStack';
+import { scrollContainerInstant } from '../utils/scrollNav';
 import { TempleGalleryView } from './TempleGalleryView';
 import { DonationView } from './kendra/DonationView';
 import { KrupasindhuAbhyasikaView } from './kendra/KrupasindhuAbhyasikaView';
@@ -21,17 +22,18 @@ import {
   Check,
   Video,
   Mail,
-  HeartHandshake,
-  BookOpen,
-  Heart,
-  Stethoscope,
-  Home,
-  UtensilsCrossed,
-  Building2,
-  Images,
   ChevronRight,
   ArrowLeft,
 } from 'lucide-react';
+import {
+  ArogyaLotusIcon,
+  DaanKalashIcon,
+  DarshanArchIcon,
+  GosevaIcon,
+  PrasadBowlIcon,
+  SacredPothiIcon,
+  TempleIcon,
+} from './icons/DevotionalIcons';
 
 export type KendraViewId =
   | 'home'
@@ -73,10 +75,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
   const homeScrollTopRef = useRef(0);
 
   const scrollKendraTop = useCallback(() => {
-    const container = document.getElementById('app-scroll-container');
-    if (container) {
-      container.scrollTo({ top: 0, behavior: 'auto' });
-    }
+    scrollContainerInstant(0);
   }, []);
 
   const closeView = useCallback(() => {
@@ -84,10 +83,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
     setActiveView('home');
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
-        const container = document.getElementById('app-scroll-container');
-        if (container) {
-          container.scrollTo({ top: restoreTop, behavior: 'auto' });
-        }
+        scrollContainerInstant(restoreTop);
       });
     }
   }, []);
@@ -170,7 +166,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: 'Official donation QR, screenshot reading & on-device PDF receipt.',
       metaMr: 'ऑन-डिव्हाइस पोच',
       metaEn: 'On-device receipt',
-      icon: <HeartHandshake className="w-7 h-7 text-white" aria-hidden="true" />,
+      icon: <DaanKalashIcon className="w-7 h-7 text-white" aria-hidden="true" />,
       accentClass: 'bg-gradient-to-br from-orange-600 to-amber-600 shadow-sm',
       featured: true,
     },
@@ -183,7 +179,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: '100% free, quiet study room for students with confirmed facilities and direct contacts.',
       metaMr: 'मोफत · ५ सुविधा',
       metaEn: 'Free · 5 facilities',
-      icon: <BookOpen className="w-6 h-6 text-amber-800" aria-hidden="true" />,
+      icon: <SacredPothiIcon className="w-6 h-6 text-amber-800" aria-hidden="true" />,
       accentClass: 'bg-amber-100/80',
     },
     {
@@ -195,7 +191,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: 'Compassionate cow care and stewardship through Shri Swami Samarth Go Seva Sanstha, Jaysingpur.',
       metaMr: 'गो सेवा संस्था',
       metaEn: 'Cow care seva',
-      icon: <Heart className="w-6 h-6 text-amber-800" aria-hidden="true" />,
+      icon: <GosevaIcon className="w-6 h-6 text-amber-800" aria-hidden="true" />,
       accentClass: 'bg-amber-100/75',
     },
     {
@@ -207,7 +203,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: 'Compassionate, affordable medical consultations and guidance for the community.',
       metaMr: 'वैद्यकीय सल्ला',
       metaEn: 'Medical care',
-      icon: <Stethoscope className="w-6 h-6 text-orange-700" aria-hidden="true" />,
+      icon: <ArogyaLotusIcon className="w-6 h-6 text-orange-700" aria-hidden="true" />,
       accentClass: 'bg-orange-100/75',
     },
     {
@@ -219,7 +215,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: 'Devotee hospitality, sacred Annadaan, and Mahaprasad during Darbar celebrations.',
       metaMr: 'अन्नदान व आतिथ्य',
       metaEn: 'Hospitality & Prasad',
-      icon: <Home className="w-6 h-6 text-amber-800" aria-hidden="true" />,
+      icon: <TempleIcon className="w-6 h-6 text-amber-800" aria-hidden="true" />,
       accentClass: 'bg-amber-100/80',
     },
     {
@@ -231,7 +227,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: 'Free morning and evening vegetarian meals for hospital patients and their relatives.',
       metaMr: 'मोफत भोजन सेवा',
       metaEn: 'Free patient meals',
-      icon: <UtensilsCrossed className="w-6 h-6 text-rose-700" aria-hidden="true" />,
+      icon: <PrasadBowlIcon className="w-6 h-6 text-rose-700" aria-hidden="true" />,
       accentClass: 'bg-rose-100/75',
     },
     {
@@ -243,7 +239,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: 'Address, daily Aarti timings, Darbar contacts, Google Maps directions, and online Seva link.',
       metaMr: 'पत्ता · आरती · संपर्क',
       metaEn: 'Address · Aarti · Contact',
-      icon: <Building2 className="w-6 h-6 text-orange-800" aria-hidden="true" />,
+      icon: <TempleIcon className="w-6 h-6 text-orange-800" aria-hidden="true" />,
       accentClass: 'bg-orange-50',
     },
     {
@@ -255,7 +251,7 @@ export const MuhuratAndSevaMargView: React.FC<MuhuratAndSevaMargViewProps> = ({
       descEn: 'View and download darshan photographs from Shri Swami Samarth Seva Darbar, Jaysingpur.',
       metaMr: 'दर्शन छायाचित्रे',
       metaEn: 'Darshan photos',
-      icon: <Images className="w-6 h-6 text-rose-700" aria-hidden="true" />,
+      icon: <DarshanArchIcon className="w-6 h-6 text-rose-700" aria-hidden="true" />,
       accentClass: 'bg-rose-100/70',
       wideClosing: true,
     },

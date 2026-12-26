@@ -66,39 +66,35 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
         </div>
 
         {/* Scrollable Concise Change List */}
-        <div className="p-4 overflow-y-auto flex-1 space-y-3">
+        <div key={release.releaseId} className="p-4 overflow-y-auto flex-1 space-y-3">
           <p className="text-xs text-slate-600 font-medium leading-relaxed">
             {language === 'mr' ? release.summaryMr : release.summaryEn}
           </p>
 
           <ul className="divide-y divide-orange-100/80">
             {release.items.map(item => {
-              const isUpgrade = item.kind === 'upgrade';
+              const isFix = item.kind === 'fix';
               return (
-                <li key={item.id} className="py-2.5 first:pt-1 last:pb-1 flex items-start gap-2.5">
+                <li key={item.id} className="py-3 first:pt-1 last:pb-1 flex items-start gap-3">
                   <span
                     aria-hidden="true"
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                      isUpgrade
-                        ? 'bg-orange-100 text-orange-700'
-                        : 'bg-emerald-100 text-emerald-700'
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                      isFix
+                        ? 'bg-emerald-100/90 text-emerald-700'
+                        : 'bg-orange-100/90 text-orange-700'
                     }`}
                   >
-                    {isUpgrade ? (
-                      <Sparkles className="w-3.5 h-3.5" />
-                    ) : (
+                    {isFix ? (
                       <Wrench className="w-3.5 h-3.5" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
                     )}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <span
-                      className={`text-[11px] font-extrabold block leading-none mb-1 ${
-                        isUpgrade ? 'text-orange-700' : 'text-emerald-700'
-                      }`}
-                    >
-                      {isUpgrade ? t('whatsNewUpgradeLabel') : t('whatsNewFixLabel')}
-                    </span>
-                    <p className="text-xs sm:text-[13px] text-slate-800 font-medium leading-snug">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <h3 className="text-[13px] sm:text-sm font-bold text-orange-950 leading-snug">
+                      {language === 'mr' ? item.titleMr : item.titleEn}
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-stone-700 font-medium leading-relaxed">
                       {language === 'mr' ? item.mr : item.en}
                     </p>
                   </div>

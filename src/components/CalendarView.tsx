@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { DayData } from '../types/calendar';
 import { getMonthDays, getMonthGrid, getMonthMeta, getTodayDateInfo, SUPPORTED_YEARS, calculateRahuKaal, formatSunriseSunset } from '../utils/calendarLogic';
 import { hasSavedDayNote } from '../utils/dayNotesStorage';
@@ -40,17 +40,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [listFilter, setListFilter] = useState<'all' | 'festivals' | 'vrats'>('all');
   const [monthDirection, setMonthDirection] = useState<'next' | 'prev' | 'fade'>('fade');
 
-  const meta = getMonthMeta(currentMonth, currentYear);
-  const grid = getMonthGrid(currentMonth, currentYear);
-  const todayInfo = getTodayDateInfo();
+  const meta = useMemo(() => getMonthMeta(currentMonth, currentYear), [currentMonth, currentYear]);
+  const grid = useMemo(() => getMonthGrid(currentMonth, currentYear), [currentMonth, currentYear]);
+  const todayInfo = useMemo(() => getTodayDateInfo(), []);
   const isDecember2026 = currentYear === 2026 && currentMonth === 12;
 
   // Active highlighted day in preview card
-  const daysInMonth = getMonthDays(currentMonth, currentYear);
-  const activePreviewDay =
-    daysInMonth.find(d => d.date === selectedDateStr) ||
-    daysInMonth.find(d => d.date === todayInfo.dateStr) ||
-    daysInMonth[0];
+  const daysInMonth = useMemo(
+    () => getMonthDays(currentMonth, currentYear),
+    [currentMonth, currentYear]
+  );
+  const activePreviewDay = useMemo(
+    () =>
+      daysInMonth.find(d => d.date === selectedDateStr) ||
+      daysInMonth.find(d => d.date === todayInfo.dateStr) ||
+      daysInMonth[0],
+    [daysInMonth, selectedDateStr, todayInfo.dateStr]
+  );
 
   const handlePrevMonth = () => {
     setMonthDirection('prev');
@@ -153,7 +159,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <select
                   value={currentYear}
                   onChange={e => handleSelectYear(parseInt(e.target.value, 10))}
-                  className="appearance-none cursor-pointer bg-amber-50 hover:bg-orange-100/80 text-orange-950 font-extrabold text-base sm:text-sm pl-2.5 pr-5 py-1 min-h-[38px] rounded-xl border border-orange-200/80 focus:outline-none whitespace-nowrap tabular-nums transition-colors"
+                  className="appearance-none cursor-pointer bg-amber-50 hover:bg-orange-100/80 text-orange-950 font-extrabold text-base pl-2.5 pr-5 py-1 min-h-[38px] rounded-xl border border-orange-200/80 focus:outline-none whitespace-nowrap tabular-nums transition-colors"
                   aria-label="वर्ष निवडा"
                 >
                   {SUPPORTED_YEARS.map(yr => (

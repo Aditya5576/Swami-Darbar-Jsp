@@ -4,6 +4,7 @@ import { templeSound } from '../utils/audioChime';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useBackLayer } from '../utils/navigationStack';
+import { scrollContainerInstant } from '../utils/scrollNav';
 import { SwamiVideosView } from './SwamiVideosView';
 import { StotraSangrahView } from './StotraSangrahView';
 import { DevotionalDocumentReader } from './DevotionalDocumentReader';
@@ -26,6 +27,8 @@ import {
   StorageWriteResult,
   computeJapaIncrement,
   computeJapaUndo,
+  formatCompletedMalasLabel,
+  formatJapaNumber,
   loadJapaFeedbackPrefs,
   loadJapaProgress,
   saveJapaCount,
@@ -36,7 +39,6 @@ import {
   Volume2,
   RotateCcw,
   Award,
-  Sparkles,
   CheckCircle2,
   Play,
   Pause,
@@ -46,15 +48,20 @@ import {
   HardDrive,
   WifiOff,
   Gauge,
-  BookOpen,
-  Flame,
-  Footprints,
   ChevronRight,
   ArrowLeft,
   Undo2,
   Vibrate,
-  Disc3,
 } from 'lucide-react';
+import {
+  GuruCharanIcon,
+  OmSymbolIcon,
+  PanchartiIcon,
+  RudrakshaMalaIcon,
+  SacredPothiIcon,
+  SwamiPadukaIcon,
+  TaalManjiraIcon,
+} from './icons/DevotionalIcons';
 
 export type NityaSevaViewId =
   | 'home'
@@ -109,10 +116,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
   const homeScrollTopRef = useRef(0);
 
   const scrollSevaTop = useCallback(() => {
-    const container = document.getElementById('app-scroll-container');
-    if (container) {
-      container.scrollTo({ top: 0, behavior: 'auto' });
-    }
+    scrollContainerInstant(0);
   }, []);
 
   const closeSevaView = useCallback(() => {
@@ -121,10 +125,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
     setShowResetConfirm(false);
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
-        const container = document.getElementById('app-scroll-container');
-        if (container) {
-          container.scrollTo({ top: restoreTop, behavior: 'auto' });
-        }
+        scrollContainerInstant(restoreTop);
       });
     }
   }, []);
@@ -430,6 +431,9 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
 
   const canUndo = japaCount > 0 || (lastCompletedUndoable && totalMalas > 0);
   const beadsCompletedInQuarter = Math.floor(japaCount / 27);
+  const completedMalasText = formatCompletedMalasLabel(totalMalas, language);
+  const formattedJapaCount = formatJapaNumber(japaCount, language);
+  const formattedTarget108 = formatJapaNumber(MAX_JAPA_BEADS, language);
 
   const sevaBlocks: Array<{
     id: Exclude<NityaSevaViewId, 'home'>;
@@ -447,9 +451,9 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       indexLabel: '01',
       titleMr: '१०८ जपमाळ',
       titleEn: '108 Japa Mala',
-      metaMr: `${japaCount}/108 · ${totalMalas} माळा पूर्ण`,
-      metaEn: `${japaCount}/108 · ${totalMalas} malas done`,
-      icon: <Disc3 className="w-6 h-6 text-orange-700" aria-hidden="true" />,
+      metaMr: `${japaCount}/108 · ${formatCompletedMalasLabel(totalMalas, 'mr').fullText}`,
+      metaEn: `${japaCount}/108 · ${formatCompletedMalasLabel(totalMalas, 'en').fullText}`,
+      icon: <RudrakshaMalaIcon className="w-6 h-6 text-orange-700" aria-hidden="true" />,
       accentClass: 'bg-orange-100/85',
       featured: true,
     },
@@ -460,7 +464,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       titleEn: 'Stotra Sangrah',
       metaMr: '२५ दिव्य स्तोत्रे',
       metaEn: '25 sacred texts',
-      icon: <BookOpen className="w-6 h-6 text-amber-800" aria-hidden="true" />,
+      icon: <SacredPothiIcon className="w-6 h-6 text-amber-800" aria-hidden="true" />,
       accentClass: 'bg-amber-100/80',
     },
     {
@@ -470,7 +474,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       titleEn: 'Mantra Vibhag',
       metaMr: '४९ मूळ मंत्र',
       metaEn: '49 sacred mantras',
-      icon: <Flame className="w-6 h-6 text-orange-700" aria-hidden="true" />,
+      icon: <OmSymbolIcon className="w-6 h-6 text-orange-700" aria-hidden="true" />,
       accentClass: 'bg-orange-100/75',
     },
     {
@@ -480,7 +484,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       titleEn: 'Tarak Mantra',
       metaMr: 'ऑडिओ व पठण',
       metaEn: 'Audio & lyrics',
-      icon: <Sparkles className="w-6 h-6 text-orange-800" aria-hidden="true" />,
+      icon: <SwamiPadukaIcon className="w-6 h-6 text-orange-800" aria-hidden="true" />,
       accentClass: 'bg-orange-50',
     },
     {
@@ -490,7 +494,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       titleEn: 'Aarti Sangrah',
       metaMr: 'भूपाळी · आरत्या · नैवेद्य',
       metaEn: 'Bhupali · Daily Aartis',
-      icon: <Volume2 className="w-6 h-6 text-amber-700" aria-hidden="true" />,
+      icon: <PanchartiIcon className="w-6 h-6 text-amber-700" aria-hidden="true" />,
       accentClass: 'bg-amber-100/75',
     },
     {
@@ -500,7 +504,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       titleEn: 'Charan Seva',
       metaMr: 'प्रदक्षिणा · पादुकाष्टक',
       metaEn: 'Pradakshina · Padukashtak',
-      icon: <Footprints className="w-6 h-6 text-orange-800" aria-hidden="true" />,
+      icon: <GuruCharanIcon className="w-6 h-6 text-orange-800" aria-hidden="true" />,
       accentClass: 'bg-amber-100/80',
     },
     {
@@ -510,7 +514,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       titleEn: 'Swami Bhajans',
       metaMr: 'भक्तिगीते व व्हिडिओ',
       metaEn: 'Songs & videos',
-      icon: <Music className="w-6 h-6 text-rose-700" aria-hidden="true" />,
+      icon: <TaalManjiraIcon className="w-6 h-6 text-rose-700" aria-hidden="true" />,
       accentClass: 'bg-rose-100/70',
     },
   ];
@@ -649,6 +653,9 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
           sectionLabelMr="आरती संग्रह"
           sectionLabelEn="Aarti Sangrah"
           initialDocId={allAartiDocuments[0]?.id}
+          enableSearch
+          searchPlaceholderMr="आरती शोधा (उदा. अन्नपूर्णा, स्वामी, गणपती)"
+          searchPlaceholderEn="Search Aartis (e.g. Annapurna, Swami, गणपती)"
         />
       ) : activeTab === 'charan_seva' ? (
         <DevotionalDocumentReader
@@ -660,40 +667,25 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       ) : activeTab === 'bhajan_videos' ? (
         <SwamiVideosView onOpenOfflineVault={onOpenOfflineVault} />
       ) : activeTab === 'japa' ? (
-        <div className="max-w-4xl mx-auto rounded-3xl bg-[#fffcf7] p-4 sm:p-6 lg:p-8 shadow-[0_10px_32px_-18px_rgba(124,45,18,0.22)] border border-amber-200/80 space-y-4 sm:space-y-5">
-          {/* Header with Sacred Swami Samarth Medallion & Traditional Heading */}
-          <div className="flex flex-col items-center gap-1.5 text-center">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full p-0.5 bg-gradient-to-tr from-amber-300 via-orange-500 to-amber-200 shadow-xs ring-1 ring-amber-400/70 overflow-hidden">
+        <div className="max-w-4xl mx-auto rounded-3xl bg-[#fffcf7] p-3.5 sm:p-6 lg:p-8 shadow-[0_10px_32px_-18px_rgba(124,45,18,0.22)] border border-amber-200/80 space-y-3.5 sm:space-y-5">
+          {/* Compact Traditional Header — keeps Completed Malas + Rudraksha Mala comfortably above the fold */}
+          <div className="flex items-center justify-center gap-3 text-left">
+            <div className="w-11 h-11 sm:w-13 sm:h-13 rounded-full p-0.5 bg-gradient-to-tr from-amber-300 via-orange-500 to-amber-200 shadow-xs ring-1 ring-amber-400/70 overflow-hidden shrink-0">
               <img
                 src="/pwa-192x192.png"
                 alt="श्री स्वामी समर्थ"
                 className="w-full h-full object-cover rounded-full"
               />
             </div>
-            <div className="space-y-0.5">
-              <p className="text-[11px] font-medium text-amber-800">
-                {t('japaSubtitle')} · {language === 'mr' ? 'जयसिंगपूर' : 'Jaysingpur'}
-              </p>
-              <h2 className="text-xl sm:text-2xl font-black text-orange-950 tracking-tight [text-wrap:balance]">
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-2xl font-black text-orange-950 tracking-tight leading-tight">
                 ॥ श्री स्वामी समर्थ ॥
               </h2>
+              <p className="text-[11px] sm:text-xs font-semibold text-amber-800 leading-tight mt-0.5">
+                {t('japaSubtitle')} · {language === 'mr' ? 'जयसिंगपूर' : 'Jaysingpur'}
+              </p>
             </div>
           </div>
-
-          {/* Calm Completed Mala Celebration Banner */}
-          {showCelebration && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="max-w-xl mx-auto rounded-2xl bg-gradient-to-r from-amber-600 via-orange-600 to-amber-600 p-3.5 text-white shadow-sm text-center space-y-0.5"
-            >
-              <div className="flex items-center justify-center gap-2">
-                <Award className="w-5 h-5 text-amber-100 shrink-0" aria-hidden="true" />
-                <span className="font-extrabold text-sm sm:text-base">{t('japaCelebration')}</span>
-              </div>
-              <p className="text-xs text-amber-50">{t('japaCelebrationSub')}</p>
-            </div>
-          )}
 
           {/* Reset / Undo Feedback */}
           {resetFeedback && (
@@ -717,10 +709,68 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
             </div>
           )}
 
-          {/* Responsive Sanctuary Grid: Stacked on Mobile/Tablet, Balanced 2-Column on Desktop */}
-          <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-[minmax(0,1.18fr)_minmax(290px,0.82fr)] lg:items-center lg:gap-8">
-            {/* Authentic 108-Bead Digital Rudraksha Japa Mala */}
-            <div className="flex flex-col items-center gap-2.5">
+          {/* Responsive Sanctuary Grid: Mobile shows Summary -> Mala -> Current Progress/Controls; Desktop shows Mala left, Summary + Progress/Controls right */}
+          <div className="grid grid-cols-1 gap-3.5 sm:gap-5 lg:grid-cols-[minmax(0,1.14fr)_minmax(310px,0.86fr)] lg:gap-x-8 lg:gap-y-4 lg:items-start">
+            {/* Prominent Dedicated Completed Malas Achievement Summary (zero-shift celebration state) */}
+            <section
+              aria-label={completedMalasText.fullText}
+              data-testid="japa-completed-summary"
+              className={`lg:col-start-2 lg:row-start-1 lg:self-end lg:mt-4 w-full max-w-md mx-auto lg:max-w-none rounded-2xl border px-4 py-3 sm:px-5 sm:py-4 transition-colors duration-300 ${
+                showCelebration
+                  ? 'bg-gradient-to-r from-amber-600 via-orange-600 to-amber-600 border-amber-400 text-white shadow-[0_8px_24px_-10px_rgba(180,83,9,0.55)] ring-2 ring-amber-300/80'
+                  : 'bg-gradient-to-br from-amber-50 via-[#fff9ee] to-orange-50/85 border-amber-300/90 text-orange-950 shadow-[0_4px_16px_-10px_rgba(146,64,14,0.28)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shrink-0 ring-1 transition-colors duration-300 ${
+                      showCelebration
+                        ? 'bg-white/20 text-amber-100 ring-amber-200/70'
+                        : 'bg-gradient-to-br from-amber-200/90 to-orange-100 text-orange-800 ring-amber-300/80'
+                    }`}
+                  >
+                    <Award className="w-6 h-6 sm:w-6.5 sm:h-6.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p
+                      className={`text-xs sm:text-[13px] font-bold tracking-wide leading-tight ${
+                        showCelebration ? 'text-amber-100' : 'text-amber-900'
+                      }`}
+                    >
+                      {completedMalasText.labelText}
+                    </p>
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className={`text-[11px] sm:text-xs leading-snug mt-0.5 min-h-[2rem] flex items-center ${
+                        showCelebration ? 'text-white font-semibold' : 'text-stone-600 font-medium'
+                      }`}
+                    >
+                      {showCelebration
+                        ? t('japaCelebration')
+                        : language === 'mr'
+                        ? 'एकूण पूर्ण केलेल्या माळा'
+                        : 'Total completed cycles of 108'}
+                    </p>
+                  </div>
+                </div>
+                <div className="text-right shrink-0 pl-2">
+                  <span
+                    data-testid="japa-completed-count"
+                    className={`block text-3xl sm:text-4xl lg:text-[2.6rem] font-black tabular-nums leading-none tracking-tight ${
+                      showCelebration ? 'text-white' : 'text-orange-900'
+                    }`}
+                  >
+                    {completedMalasText.countText}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            {/* Authentic 108-Bead Digital Rudraksha Japa Mala (MP061 artwork + MP062 interactions preserved) */}
+            <div className="lg:col-start-1 lg:row-start-1 lg:row-span-2 flex flex-col items-center justify-center gap-2">
               <RudrakshaJapaMala
                 japaCount={japaCount}
                 beadPulseCount={beadPulseCount}
@@ -758,40 +808,41 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
               </div>
             </div>
 
-            {/* Right / Lower Sanctuary Controls & Quiet Mala Progress */}
-            <div className="w-full max-w-md mx-auto lg:max-w-none space-y-4 lg:border-l lg:border-amber-200/70 lg:pl-8 text-center lg:text-left">
-              {/* Quiet Unboxed Progress Readout + Quarter Milestones */}
-              <div className="space-y-2.5">
-                <div className="flex items-baseline justify-between gap-2 text-xs text-orange-950 tabular-nums">
-                  <span className="font-semibold">
-                    {language === 'mr' ? 'सद्य माळ' : 'Current Mala'}:{' '}
-                    <strong className="font-black text-orange-950">{japaCount}</strong>{' '}
-                    <span className="text-stone-500">/ 108</span>
+            {/* Current-Mala 108 Cycle Progress (27/54/81/108) & Accessible 3-Control Action Bar */}
+            <div className="lg:col-start-2 lg:row-start-2 w-full max-w-md mx-auto lg:max-w-none space-y-3.5 text-center lg:text-left">
+              {/* Distinct Current Mala Cycle Card */}
+              <div className="rounded-2xl bg-white/90 border border-amber-200/80 p-3.5 sm:p-4 space-y-2.5 shadow-[0_2px_10px_-6px_rgba(124,45,18,0.12)]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs sm:text-[13px] font-bold text-stone-700">
+                    {language === 'mr' ? 'सद्य माळ' : 'Current Mala'}
                   </span>
-                  <span className="text-stone-600 font-medium">
-                    {t('completedMalas')}{' '}
-                    <strong className="text-orange-800 font-black">{totalMalas}</strong>
+                  <span className="tabular-nums text-sm sm:text-base text-stone-500 font-semibold">
+                    <strong className="text-xl sm:text-2xl font-black text-orange-950">
+                      {formattedJapaCount}
+                    </strong>{' '}
+                    / {formattedTarget108}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5" aria-hidden="true">
+                <div className="grid grid-cols-4 gap-2" aria-hidden="true">
                   {[27, 54, 81, 108].map((mark, idx) => {
                     const segStart = idx * 27;
                     const fillPct = Math.max(0, Math.min(100, ((japaCount - segStart) / 27) * 100));
+                    const reached = beadsCompletedInQuarter > idx;
                     return (
                       <div key={mark} className="space-y-1 text-center">
-                        <div className="h-1.5 rounded-full bg-amber-100 overflow-hidden">
+                        <div className="h-2 rounded-full bg-amber-100 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-amber-600 to-orange-700 transition-all duration-150"
+                            className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-700 transition-all duration-150"
                             style={{ width: `${fillPct}%` }}
                           />
                         </div>
                         <p
-                          className={`text-[10px] tabular-nums font-semibold ${
-                            beadsCompletedInQuarter > idx ? 'text-orange-800' : 'text-stone-400'
+                          className={`text-[11px] tabular-nums font-bold ${
+                            reached ? 'text-orange-800' : 'text-stone-400'
                           }`}
                         >
-                          {mark}
+                          {formatJapaNumber(mark, language)}
                         </p>
                       </div>
                     );
@@ -800,7 +851,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
               </div>
 
               {/* Balanced 3-Control Action Bar: Undo, Vibrate, Reset */}
-              <div className="grid grid-cols-3 gap-2.5 pt-0.5">
+              <div className="grid grid-cols-3 gap-2.5">
                 <button
                   type="button"
                   onClick={handleUndoBead}
@@ -814,7 +865,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
                       ? 'मागील नामस्मरण कमी करा'
                       : 'Undo last chant'
                   }
-                  className="min-h-[52px] px-2.5 py-2 rounded-2xl border border-amber-200 bg-white hover:bg-amber-50 disabled:opacity-40 disabled:cursor-not-allowed text-orange-950 text-xs font-semibold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                  className="min-h-[54px] px-2.5 py-2 rounded-2xl border border-amber-200 bg-white hover:bg-amber-50 disabled:opacity-40 disabled:cursor-not-allowed text-orange-950 text-xs sm:text-[13px] font-bold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                 >
                   <Undo2 className="w-4 h-4 text-orange-800 shrink-0" aria-hidden="true" />
                   <span className="truncate max-w-full whitespace-nowrap">{language === 'mr' ? 'पूर्ववत' : 'Undo'}</span>
@@ -824,10 +875,10 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
                   type="button"
                   onClick={toggleVibratePref}
                   aria-pressed={feedbackPrefs.vibrate}
-                  className={`min-h-[52px] px-2.5 py-2 rounded-2xl border text-xs font-semibold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                  className={`min-h-[54px] px-2.5 py-2 rounded-2xl border text-xs sm:text-[13px] font-bold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
                     feedbackPrefs.vibrate
                       ? 'border-orange-700 bg-orange-700 text-white'
-                      : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                      : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
                   }`}
                 >
                   <Vibrate className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -838,7 +889,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
                   type="button"
                   onClick={() => setShowResetConfirm(true)}
                   aria-label={t('reset')}
-                  className="min-h-[52px] px-2.5 py-2 rounded-2xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                  className="min-h-[54px] px-2.5 py-2 rounded-2xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs sm:text-[13px] font-bold flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
                 >
                   <RotateCcw className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
                   <span className="truncate max-w-full whitespace-nowrap">{t('reset')}</span>
@@ -889,7 +940,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
                 </div>
               )}
 
-              {/* Calm Daily Seva Note (visible with comfortable breathing room on desktop, concise on mobile) */}
+              {/* Calm Daily Seva Note */}
               <p className="pt-2 border-t border-amber-200/60 text-xs leading-relaxed text-stone-600">
                 {t('japaInstruction')}
               </p>

@@ -205,6 +205,8 @@ import {
 } from '../data/dattaJayanti2026';
 import {
   LATEST_RELEASE,
+  RELEASE_SEEN_STORAGE_KEY,
+  getActiveReleaseKey,
   hasUnreadRelease,
   markReleaseAsSeen,
 } from '../data/releaseNotes';
@@ -1241,6 +1243,87 @@ describe('Post-Splash Publish Update Popup & Faster Splash Timing', () => {
     assert.ok(appSrc.includes('handleSplashFinish'), 'App.tsx must handle splash completion');
     assert.ok(appSrc.includes('hasUnreadRelease()'), 'App.tsx must check unread publish release right after splash');
     assert.ok(appSrc.includes('<WhatsNewModal'), 'App.tsx must render WhatsNewModal');
+    assert.ok(appSrc.includes('isWhatsNewOpen'), 'App.tsx must gate monthly Seva reminder behind WhatsNewModal');
+  });
+
+  it('uses deterministic releaseId identity, upgrades legacy users once, renders accurate MR/EN notes, and enforces release gate policy', () => {
+    // Active key uses version:releaseId (stable across rebuilds of the same release)
+    assert.ok(LATEST_RELEASE.releaseId.trim().length > 0, 'LATEST_RELEASE.releaseId must be non-empty');
+    assert.equal(getActiveReleaseKey(), `${LATEST_RELEASE.version}:${LATEST_RELEASE.releaseId}`);
+
+    // 1. First-time user receives current release popup
+    const freshUser = createMemoryStorage();
+    assert.equal(hasUnreadRelease(freshUser), true);
+    markReleaseAsSeen(freshUser);
+    assert.equal(hasUnreadRelease(freshUser), false);
+
+    // 2. Existing user who dismissed an older release key receives the new popup once
+    for (const oldKey of ['2.5.0:build-1', '2.6.0:local', '2.6.0:dev', '2.6.0:build-1700000000']) {
+      const upgradingUser = createMemoryStorage();
+      upgradingUser.setItem(RELEASE_SEEN_STORAGE_KEY, oldKey);
+      assert.equal(hasUnreadRelease(upgradingUser), true, `Old key ${oldKey} must trigger new release popup`);
+      markReleaseAsSeen(upgradingUser);
+      assert.equal(hasUnreadRelease(upgradingUser), false, 'Dismissal must suppress repeat display for same release');
+    }
+
+    // 3. Future release identity triggers popup again
+    assert.equal(hasUnreadRelease(freshUser, '2027-01-future-release'), true);
+
+    // 4. Every release item is compact, grouped (<= 8), has meaningful MR/EN heading & description, and unique IDs
+    assert.ok(LATEST_RELEASE.items.length >= 3 && LATEST_RELEASE.items.length <= 8, 'Release notes should stay compact and grouped');
+    const seenIds = new Set<string>();
+    for (const item of LATEST_RELEASE.items) {
+      assert.ok(!seenIds.has(item.id), `Duplicate release item id: ${item.id}`);
+      seenIds.add(item.id);
+      assert.ok(item.titleMr.trim().length > 0 && item.titleEn.trim().length > 0);
+      assert.ok(item.mr.trim().length > 0 && item.en.trim().length > 0);
+    }
+
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+    assert.equal(LATEST_RELEASE.version, pkg.version, 'Displayed release version must match package.json');
+
+    const renderModalWithLang = (lang: 'mr' | 'en'): string => {
+      const origWindow = (globalThis as Record<string, unknown>).window;
+      const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
+      const storage = createMemoryStorage();
+      storage.setItem('swami_app_lang', lang);
+      (globalThis as Record<string, unknown>).localStorage = storage;
+      (globalThis as Record<string, unknown>).window = { localStorage: storage };
+      try {
+        return renderToStaticMarkup(
+          React.createElement(
+            LanguageProvider,
+            null,
+            React.createElement(WhatsNewModal, { isOpen: true, onAcknowledge: () => {} })
+          )
+        );
+      } finally {
+        (globalThis as Record<string, unknown>).window = origWindow;
+        (globalThis as Record<string, unknown>).localStorage = origLocalStorage;
+      }
+    };
+
+    const mrHtml = renderModalWithLang('mr');
+    const enHtml = renderModalWithLang('en');
+    assert.ok(mrHtml.includes('नवीन ग्रंथ संग्रह') && mrHtml.includes('दुर्गा सप्तशती') && mrHtml.includes('मल्हारी सप्तशती'));
+    assert.ok(mrHtml.includes('अन्नपूर्णा आरती') && mrHtml.includes('रुद्राक्ष जपमाळ'));
+    assert.ok(enHtml.includes('New Sacred Books') && enHtml.includes('Durga Saptashati') && enHtml.includes('Malhari Saptashati'));
+    assert.ok(enHtml.includes('Annapurna Aarti') && enHtml.includes('Rudraksha Japa Mala'));
+    assert.ok(!enHtml.includes('14 sacred Stotras'), 'Stale v2.6.0 Stotra count must not reappear');
+    // Zero repetitive generic labels inside feature blocks
+    assert.ok(!enHtml.includes('>Upgraded<') && !enHtml.includes('>Solved<') && !enHtml.includes('>Updated<'));
+    assert.ok(!mrHtml.includes('>नवीन सुविधा<') && !mrHtml.includes('>अडचण निराकरण<'));
+    assert.ok(mrHtml.includes(`v${pkg.version}`) && enHtml.includes(`v${pkg.version}`));
+
+    // 5. Server serves index.html/sw.js/registerSW.js with no-cache so PWA updates cannot serve stale notes
+    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    assert.ok(serverSrc.includes("filePath.endsWith('index.html')") && serverSrc.includes("filePath.endsWith('sw.js')"));
+    assert.ok(serverSrc.includes("filePath.endsWith('registerSW.js')"));
+
+    // 6. Permanent release policy recorded in AGENTS.md
+    const agentsSrc = fs.readFileSync(path.resolve(process.cwd(), 'AGENTS.md'), 'utf8');
+    assert.ok(agentsSrc.includes("Permanent Mandatory What's New & Release Notes Gate"));
+    assert.ok(agentsSrc.includes('titleMr') && agentsSrc.includes('elderly devotees'));
   });
 });
 
@@ -2080,7 +2163,16 @@ describe('Stotra Sangrah (25 Devotional Stotras & Hymns in Seva)', () => {
       filterStotras(STOTRA_INDEX, 'all', 'mahalakshmi').some((s) => s.id === 'mahalakshmi-mantra'),
       'Searching mahalakshmi must include mahalakshmi-mantra'
     );
-    assert.equal(filterStotras(STOTRA_INDEX, 'all', 'stavan').length, 1);
+    const stavanResults = filterStotras(STOTRA_INDEX, 'all', 'stavan');
+    assert.ok(stavanResults.length >= 1, 'Searching stavan must return matching stotras');
+    assert.equal(stavanResults[0].id, 'swami-samarth-stavan', 'Primary stavan match must rank first');
+    assert.ok(
+      stavanResults.every((s) =>
+        `${s.titleMr} ${s.titleEn} ${s.subtitleMr} ${s.subtitleEn} ${s.openingPreview}`.includes('स्तवन') ||
+        `${s.titleEn} ${s.subtitleEn}`.toLowerCase().includes('stavan')
+      ),
+      'Every stavan match must genuinely mention stavan/स्तवन'
+    );
   });
 
   it('persists and guards Stotra reader font size and theme preferences safely when storage fails', () => {
@@ -4225,8 +4317,8 @@ describe('Master Prompt 010 Consolidated Technical Reliability', () => {
     const saramrutSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SaramrutView.tsx'), 'utf8');
     const dayModalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/DayDetailsModal.tsx'), 'utf8');
     assert.ok(appSrc.includes('key={`cal-${storageRevision}`}'));
-    assert.ok(appSrc.includes('key={`saramrut-${storageRevision}`}'));
-    assert.ok(appSrc.includes('key={`seva-${storageRevision}`}'));
+    assert.ok(appSrc.includes('key={`granth-${storageRevision}`}'));
+    assert.ok(appSrc.includes('key={`seva-${storageRevision}-${sevaLaunchTarget?.key ?? 0}`}'));
     assert.ok(saramrutSrc.includes('window.clearTimeout(saveTimeout)') && saramrutSrc.includes('prevLastReadRef'));
     assert.ok(dayModalSrc.includes('PERSONAL_DATA_RESTORED_EVENT') && dayModalSrc.includes('setIsSaved(false)'));
     clearLastPreRestoreSnapshot();
@@ -6478,7 +6570,7 @@ describe('Monthly ₹90 Seva Contribution Reminder', () => {
     assert.ok(appSrc.includes('isOfflineVaultOpen ||'));
     assert.ok(appSrc.includes('selectedDay !== null'));
     assert.ok(appSrc.includes("handleTabChange('muhurat_info')"));
-    assert.ok(appSrc.includes("initialTab={kendraOpenDonation ? 'donation' : 'home'}"));
+    assert.ok(appSrc.includes("initialTab={kendraLaunchTab ?? (kendraOpenDonation ? 'donation' : 'home')}"));
     assert.ok(appSrc.includes("swami-kendra-open-donation"));
 
     const reminderSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/monthlySevaReminder.ts'), 'utf8');

@@ -355,7 +355,7 @@ export const DayDetailsModal: React.FC<DayDetailsModalProps> = ({
                   if (saveError) setSaveError(null);
                 }}
                 placeholder={t('personalNotePlaceholder')}
-                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-slate-300 px-3 py-2 text-base sm:text-sm focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-slate-300 px-3 py-2 text-base scroll-my-16 focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
               />
               <button
                 type="button"

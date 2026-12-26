@@ -11,7 +11,7 @@
 
 @layer base {
   html {
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
   }
 
   html, body {
@@ -40,7 +40,7 @@
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     overflow-x: clip;
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
   }
 
   /* Eliminate 300ms double-tap delay on iOS Safari & Android WebViews */
@@ -176,53 +176,114 @@
 /* Lightweight GPU-composited (transform + opacity only) Rudraksha Japa Mala feedback */
 @keyframes malaRingRipple {
   0% {
-    opacity: 0.55;
-    transform: scale(0.96);
+    opacity: 0.48;
+    transform: scale(0.975);
   }
   100% {
     opacity: 0;
-    transform: scale(1.06);
+    transform: scale(1.045);
   }
 }
 
 @keyframes malaBeadSettle {
   0% {
-    transform: scale(1.24);
+    opacity: 0.78;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes malaCompletedGlow {
+  0% {
+    opacity: 0.85;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes malaNextCue {
+  0%, 100% {
+    opacity: 0.34;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes malaCountTick {
+  0% {
+    transform: scale(1.065);
   }
   100% {
     transform: scale(1);
   }
 }
 
-@keyframes malaMeruHalo {
+@keyframes malaCompletionWave {
   0% {
-    opacity: 0.35;
-    transform: scale(0.92);
-  }
-  50% {
-    opacity: 0.8;
-    transform: scale(1.08);
+    opacity: 0.58;
+    transform: scale(0.94);
   }
   100% {
-    opacity: 0.35;
-    transform: scale(0.92);
+    opacity: 0;
+    transform: scale(1.09);
+  }
+}
+
+@keyframes malaMeruHalo {
+  0% {
+    opacity: 0.28;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0.28;
+    transform: scale(0.94);
   }
 }
 
 .mala-ring-ripple {
-  animation: malaRingRipple 360ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation: malaRingRipple 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .mala-bead-settle {
   transform-box: fill-box;
   transform-origin: center;
-  animation: malaBeadSettle 210ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation: malaBeadSettle 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.mala-completed-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: malaCompletedGlow 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.mala-next-cue {
+  animation: malaNextCue 2.2s ease-in-out infinite;
+}
+
+.mala-count-tick {
+  display: inline-block;
+  animation: malaCountTick 150ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.mala-completion-wave {
+  animation: malaCompletionWave 880ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .mala-meru-halo {
   transform-box: fill-box;
   transform-origin: center;
-  animation: malaMeruHalo 2.4s ease-in-out infinite;
+  animation: malaMeruHalo 2.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -242,6 +303,10 @@
   .month-slide-prev,
   .mala-ring-ripple,
   .mala-bead-settle,
+  .mala-completed-glow,
+  .mala-next-cue,
+  .mala-count-tick,
+  .mala-completion-wave,
   .mala-meru-halo {
     animation: none !important;
   }

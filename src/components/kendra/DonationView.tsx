@@ -121,8 +121,16 @@ function describeOcrError(code: string, language: 'mr' | 'en'): string {
 
 function snapOuterViewportSafe() {
   if (typeof window === 'undefined') return;
+  const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) {
+    return;
+  }
   if (window.scrollY !== 0 || window.scrollX !== 0) {
-    window.scrollTo(0, 0);
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    } catch {
+      window.scrollTo(0, 0);
+    }
   }
 }
 
@@ -1045,6 +1053,7 @@ const DonationViewInner: React.FC = () => {
                             <img
                               src={screenshotPreviewUrl}
                               alt={language === 'mr' ? 'मूळ पेमेंट स्क्रीनशॉट तुलना' : 'Original payment screenshot for comparison'}
+                              decoding="async"
                               className="w-full max-h-64 xl:max-h-72 object-contain mx-auto"
                             />
                           </button>
@@ -1136,10 +1145,12 @@ const DonationViewInner: React.FC = () => {
                           type="text"
                           required
                           maxLength={80}
+                          autoComplete="name"
+                          enterKeyHint="next"
                           value={donorName}
                           onChange={e => handleDonorNameChange(e.target.value)}
                           placeholder={language === 'mr' ? 'आपले पूर्ण नाव' : 'Enter donor full name'}
-                          className="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-white border border-orange-300 text-base sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                          className="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-white border border-orange-300 text-base font-semibold text-slate-900 scroll-my-20 focus:outline-none focus:ring-2 focus:ring-orange-500"
                         />
                       </div>
 
@@ -1155,10 +1166,12 @@ const DonationViewInner: React.FC = () => {
                           type="text"
                           required
                           maxLength={60}
+                          autoComplete="address-level2"
+                          enterKeyHint="done"
                           value={city}
                           onChange={e => handleCityChange(e.target.value)}
                           placeholder={language === 'mr' ? 'उदा. जयसिंगपूर' : 'Enter city or town'}
-                          className="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-white border border-orange-300 text-base sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                          className="w-full min-h-[46px] px-3.5 py-2 rounded-xl bg-white border border-orange-300 text-base font-semibold text-slate-900 scroll-my-20 focus:outline-none focus:ring-2 focus:ring-orange-500"
                         />
                       </div>
                     </div>

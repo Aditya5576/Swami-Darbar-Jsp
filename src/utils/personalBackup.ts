@@ -16,6 +16,14 @@ import {
   STOTRA_READER_PREFS_KEY,
   type StotraReaderPrefs,
 } from './stotraPrefsStorage';
+import {
+  ALL_GRANTH_STORAGE_KEY_LIST,
+  GRANTH_STORAGE_KEYS,
+  isValidGranthSectionId,
+  type GranthLastReadState,
+  type GranthReaderPrefs,
+} from './granthStorage';
+import type { DigitalGranthId } from '../data/granth/granthTypes';
 
 export const BACKUP_FORMAT_ID = 'swami-darbar-personal-backup';
 export const BACKUP_SCHEMA_VERSION = 1;
@@ -23,6 +31,13 @@ export const MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024; // 5 MiB (aligned with bro
 export const PERSONAL_DATA_RESTORED_EVENT = 'swami-personal-data-restored';
 
 export type ConflictStrategy = 'preserve' | 'replace';
+
+export interface GranthBackupEntry {
+  completedSections?: string[];
+  bookmarks?: string[];
+  lastRead?: GranthLastReadState | null;
+  readerPrefs?: GranthReaderPrefs;
+}
 
 export interface PersonalBackupData {
   japa?: {
@@ -36,6 +51,7 @@ export interface PersonalBackupData {
     lastRead?: SaramrutLastReadState | null;
     readerPrefs?: SaramrutReaderPrefs;
   };
+  granth?: Partial<Record<DigitalGranthId, GranthBackupEntry>>;
   stotraPrefs?: StotraReaderPrefs;
   notes?: Record<string, string>;
 }
@@ -56,6 +72,8 @@ export interface BackupDataCounts {
   saramrutBookmark: number | null;
   hasSaramrutLastRead: boolean;
   hasSaramrut: boolean;
+  hasGranth?: boolean;
+  granthCompletedCount?: number;
   hasStotraPrefs: boolean;
   notesCount: number;
 }
@@ -114,6 +132,7 @@ export interface BackupConflictPreview {
     japa: boolean;
     saramrut: boolean;
     parayanSessionMismatch: boolean;
+    granth?: boolean;
     stotraPrefs: boolean;
     noteDates: string[];
     totalConflictsCount: number;
@@ -170,7 +189,11 @@ export type RecoverySnapshotPreparation =
     };
 
 const TOP_LEVEL_KEYS = new Set(['format', 'version', 'exportedAt', 'appVersion', 'data']);
-const DATA_SECTION_KEYS = new Set(['japa', 'saramrut', 'stotraPrefs', 'notes']);
+const DATA_SECTION_KEYS = new Set(['japa', 'saramrut', 'granth', 'stotraPrefs', 'notes']);
+const GRANTH_IDS: readonly DigitalGranthId[] = ['durga', 'malhari'];
+const GRANTH_ID_SET = new Set<string>(GRANTH_IDS);
+const GRANTH_ENTRY_KEYS = new Set(['completedSections', 'bookmarks', 'lastRead', 'readerPrefs']);
+const GRANTH_LAST_READ_KEYS = new Set(['sectionId', 'scrollPercent', 'updatedAt']);
 const JAPA_KEYS = new Set(['currentCount', 'totalMalas']);
 const SARAMRUT_KEYS = new Set([
   'parayanMode',
@@ -553,6 +576,92 @@ function readStotraFromStorage(storage: BackupStorageLike): StotraStorageRead {
   }
 }
 
+function readGranthEntryFromStorage(storage: BackupStorageLike, id: DigitalGranthId): {
+  entry: GranthBackupEntry;
+  hasAnyRaw: boolean;
+  rawPresent: Record<'completed' | 'bookmarks' | 'lastRead' | 'prefs', boolean>;
+} {
+  const keys = GRANTH_STORAGE_KEYS[id];
+  const rawCompleted = storage.getItem(keys.completed);
+  const rawBookmarks = storage.getItem(keys.bookmarks);
+  const rawLastRead = storage.getItem(keys.lastRead);
+  const rawPrefs = storage.getItem(keys.prefs);
+  const rawPresent = {
+    completed: rawCompleted !== null,
+    bookmarks: rawBookmarks !== null,
+    lastRead: rawLastRead !== null,
+    prefs: rawPrefs !== null,
+  };
+  const entry: GranthBackupEntry = {};
+
+  if (rawCompleted !== null) {
+    try {
+      const parsed = JSON.parse(rawCompleted);
+      if (Array.isArray(parsed)) {
+        entry.completedSections = Array.from(new Set(parsed.filter(isValidGranthSectionId))).sort();
+      }
+    } catch {
+      // ignore malformed
+    }
+  }
+  if (rawBookmarks !== null) {
+    try {
+      const parsed = JSON.parse(rawBookmarks);
+      if (Array.isArray(parsed)) {
+        entry.bookmarks = Array.from(new Set(parsed.filter(isValidGranthSectionId))).sort();
+      }
+    } catch {
+      // ignore malformed
+    }
+  }
+  if (rawLastRead !== null) {
+    try {
+      const parsed = JSON.parse(rawLastRead);
+      if (
+        isPlainObject(parsed) &&
+        isValidGranthSectionId(parsed.sectionId) &&
+        typeof parsed.scrollPercent === 'number' &&
+        Number.isFinite(parsed.scrollPercent) &&
+        typeof parsed.updatedAt === 'number' &&
+        Number.isFinite(parsed.updatedAt)
+      ) {
+        entry.lastRead = {
+          sectionId: parsed.sectionId,
+          scrollPercent: Math.max(0, Math.min(100, Math.round(parsed.scrollPercent))),
+          updatedAt: parsed.updatedAt,
+        };
+      }
+    } catch {
+      // ignore malformed
+    }
+  }
+  if (rawPrefs !== null) {
+    try {
+      const parsed = JSON.parse(rawPrefs);
+      if (
+        isPlainObject(parsed) &&
+        typeof parsed.fontSize === 'string' &&
+        VALID_FONT_SIZES.has(parsed.fontSize as ReaderFontSize) &&
+        typeof parsed.theme === 'string' &&
+        VALID_THEMES.has(parsed.theme as ReaderTheme)
+      ) {
+        entry.readerPrefs = {
+          fontSize: parsed.fontSize as ReaderFontSize,
+          theme: parsed.theme as ReaderTheme,
+        };
+      }
+    } catch {
+      // ignore malformed
+    }
+  }
+
+  return {
+    entry,
+    hasAnyRaw: rawPresent.completed || rawPresent.bookmarks || rawPresent.lastRead || rawPresent.prefs,
+    rawPresent,
+  };
+}
+
 function hasAnyExistingAllowlistedKeys(storage: BackupStorageLike): boolean {
   if (
     storage.getItem(JAPA_COUNT_KEY) !== null ||
@@ -562,7 +671,8 @@ function hasAnyExistingAllowlistedKeys(storage: BackupStorageLike): boolean {
     storage.getItem(SARAMRUT_STORAGE_KEYS.bookmark) !== null ||
     storage.getItem(SARAMRUT_STORAGE_KEYS.lastRead) !== null ||
     storage.getItem(SARAMRUT_STORAGE_KEYS.prefs) !== null ||
-    storage.getItem(STOTRA_READER_PREFS_KEY) !== null
+    storage.getItem(STOTRA_READER_PREFS_KEY) !== null ||
+    ALL_GRANTH_STORAGE_KEY_LIST.some(k => storage.getItem(k) !== null)
   ) {
     return true;
   }
@@ -583,6 +693,9 @@ function hasAnyExistingAllowlistedKeys(storage: BackupStorageLike): boolean {
 }
 
 function countPayloadData(data: PersonalBackupData): BackupDataCounts {
+  const granthCompletedCount =
+    (data.granth?.durga?.completedSections?.length ?? 0) +
+    (data.granth?.malhari?.completedSections?.length ?? 0);
   return {
     japaCount: data.japa?.currentCount ?? 0,
     totalMalas: data.japa?.totalMalas ?? 0,
@@ -591,6 +704,8 @@ function countPayloadData(data: PersonalBackupData): BackupDataCounts {
     saramrutBookmark: data.saramrut?.bookmark ?? null,
     hasSaramrutLastRead: Boolean(data.saramrut?.lastRead),
     hasSaramrut: Boolean(data.saramrut),
+    hasGranth: Boolean(data.granth && Object.keys(data.granth).length > 0),
+    granthCompletedCount,
     hasStotraPrefs: Boolean(data.stotraPrefs),
     notesCount: data.notes ? Object.keys(data.notes).length : 0,
   };
@@ -656,6 +771,17 @@ export function exportPersonalBackup(
     }
     if (Object.keys(sarSection).length > 0) {
       data.saramrut = sarSection;
+    }
+
+    const granthSection: Partial<Record<DigitalGranthId, GranthBackupEntry>> = {};
+    for (const gid of GRANTH_IDS) {
+      const read = readGranthEntryFromStorage(store, gid);
+      if (Object.keys(read.entry).length > 0) {
+        granthSection[gid] = read.entry;
+      }
+    }
+    if (Object.keys(granthSection).length > 0) {
+      data.granth = granthSection;
     }
 
     if (stotra.rawPresent) {
@@ -852,6 +978,99 @@ export function validateParsedBackupObject(raw: unknown): BackupParseResult {
     }
   }
 
+  // 2b. Validate optional Granth Sangrah progress (Durga / Malhari) — backward compatible with v1 backups
+  if (rawData.granth !== undefined) {
+    if (!isPlainObject(rawData.granth) || !hasOnlyAllowedKeys(rawData.granth, GRANTH_ID_SET)) {
+      return { ok: false, code: 'malformed_data', detail: 'invalid_granth' };
+    }
+    const cleanGranth: Partial<Record<DigitalGranthId, GranthBackupEntry>> = {};
+    for (const gid of GRANTH_IDS) {
+      const rawEntry = rawData.granth[gid];
+      if (rawEntry === undefined) continue;
+      if (!isPlainObject(rawEntry) || !hasOnlyAllowedKeys(rawEntry, GRANTH_ENTRY_KEYS)) {
+        return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}` };
+      }
+      const cleanEntry: GranthBackupEntry = {};
+      if (rawEntry.completedSections !== undefined) {
+        if (!Array.isArray(rawEntry.completedSections) || rawEntry.completedSections.length > 64) {
+          return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_completed` };
+        }
+        const unique = new Set<string>();
+        for (const item of rawEntry.completedSections) {
+          if (!isValidGranthSectionId(item)) {
+            return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_section` };
+          }
+          unique.add(item);
+        }
+        cleanEntry.completedSections = Array.from(unique).sort();
+      }
+      if (rawEntry.bookmarks !== undefined) {
+        if (!Array.isArray(rawEntry.bookmarks) || rawEntry.bookmarks.length > 64) {
+          return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_bookmarks` };
+        }
+        const unique = new Set<string>();
+        for (const item of rawEntry.bookmarks) {
+          if (!isValidGranthSectionId(item)) {
+            return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_bookmark` };
+          }
+          unique.add(item);
+        }
+        cleanEntry.bookmarks = Array.from(unique).sort();
+      }
+      if (rawEntry.lastRead !== undefined) {
+        if (rawEntry.lastRead === null) {
+          cleanEntry.lastRead = null;
+        } else {
+          if (!isPlainObject(rawEntry.lastRead) || !hasOnlyAllowedKeys(rawEntry.lastRead, GRANTH_LAST_READ_KEYS)) {
+            return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_last_read` };
+          }
+          const lr = rawEntry.lastRead;
+          if (
+            !isValidGranthSectionId(lr.sectionId) ||
+            typeof lr.scrollPercent !== 'number' ||
+            !Number.isFinite(lr.scrollPercent) ||
+            lr.scrollPercent < 0 ||
+            lr.scrollPercent > 100 ||
+            typeof lr.updatedAt !== 'number' ||
+            !Number.isFinite(lr.updatedAt)
+          ) {
+            return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_last_read_values` };
+          }
+          cleanEntry.lastRead = {
+            sectionId: lr.sectionId,
+            scrollPercent: Math.round(lr.scrollPercent),
+            updatedAt: lr.updatedAt,
+          };
+        }
+      }
+      if (rawEntry.readerPrefs !== undefined) {
+        if (!isPlainObject(rawEntry.readerPrefs) || !hasOnlyAllowedKeys(rawEntry.readerPrefs, PREF_KEYS)) {
+          return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_prefs` };
+        }
+        const { fontSize, theme } = rawEntry.readerPrefs;
+        if (
+          typeof fontSize !== 'string' ||
+          !VALID_FONT_SIZES.has(fontSize as ReaderFontSize) ||
+          typeof theme !== 'string' ||
+          !VALID_THEMES.has(theme as ReaderTheme)
+        ) {
+          return { ok: false, code: 'malformed_data', detail: `invalid_granth_${gid}_pref_values` };
+        }
+        cleanEntry.readerPrefs = {
+          fontSize: fontSize as ReaderFontSize,
+          theme: theme as ReaderTheme,
+        };
+      }
+      if (Object.keys(cleanEntry).length > 0) {
+        cleanGranth[gid] = cleanEntry;
+      }
+    }
+    if (Object.keys(cleanGranth).length > 0) {
+      cleanData.granth = cleanGranth;
+      sectionCount++;
+    }
+  }
+
   // 3. Validate Stotra reader preferences
   if (rawData.stotraPrefs !== undefined) {
     if (!isPlainObject(rawData.stotraPrefs) || !hasOnlyAllowedKeys(rawData.stotraPrefs, PREF_KEYS)) {
@@ -965,6 +1184,14 @@ function buildAffectedStorageFingerprint(
       store.getItem(SARAMRUT_STORAGE_KEYS.prefs),
     ]);
   }
+  if (payloadData.granth) {
+    for (const gid of GRANTH_IDS) {
+      if (!payloadData.granth[gid]) continue;
+      for (const k of Object.values(GRANTH_STORAGE_KEYS[gid])) {
+        snapshot.push([k, store.getItem(k)]);
+      }
+    }
+  }
   if (payloadData.stotraPrefs) {
     snapshot.push([STOTRA_READER_PREFS_KEY, store.getItem(STOTRA_READER_PREFS_KEY)]);
   }
@@ -987,6 +1214,7 @@ function buildAllAllowlistedStorageFingerprint(store: BackupStorageLike): string
     [SARAMRUT_STORAGE_KEYS.bookmark, store.getItem(SARAMRUT_STORAGE_KEYS.bookmark)],
     [SARAMRUT_STORAGE_KEYS.lastRead, store.getItem(SARAMRUT_STORAGE_KEYS.lastRead)],
     [SARAMRUT_STORAGE_KEYS.prefs, store.getItem(SARAMRUT_STORAGE_KEYS.prefs)],
+    ...ALL_GRANTH_STORAGE_KEY_LIST.map(k => [k, store.getItem(k)] as [string, string | null]),
     [STOTRA_READER_PREFS_KEY, store.getItem(STOTRA_READER_PREFS_KEY)],
   ];
   const noteKeys: string[] = [];
@@ -1194,6 +1422,68 @@ function planRestoreMutations(
       }
     } else if (isDifferent) {
       preservedCount++;
+    }
+  }
+
+  // 3b. Granth Sangrah progress (Durga / Malhari)
+  if (validData.granth) {
+    for (const gid of GRANTH_IDS) {
+      const inc = validData.granth[gid];
+      if (!inc) continue;
+      const keys = GRANTH_STORAGE_KEYS[gid];
+      const existing = readGranthEntryFromStorage(store, gid);
+
+      const handleList = (
+        field: 'completedSections' | 'bookmarks',
+        storageKey: string,
+        presentKey: 'completed' | 'bookmarks'
+      ) => {
+        const incList = inc[field];
+        if (!incList) return;
+        if (!existing.rawPresent[presentKey] || strategy === 'replace') {
+          const next = JSON.stringify(incList);
+          if (store.getItem(storageKey) !== next) {
+            plannedWrites.set(storageKey, next);
+            if (existing.rawPresent[presentKey]) overwrittenCount++;
+          }
+        } else {
+          const merged = Array.from(new Set([...(existing.entry[field] ?? []), ...incList])).sort();
+          const next = JSON.stringify(merged);
+          if (store.getItem(storageKey) !== next) {
+            plannedWrites.set(storageKey, next);
+          }
+          if ((existing.entry[field] ?? []).some(id => !incList.includes(id))) {
+            preservedCount++;
+          }
+        }
+      };
+
+      handleList('completedSections', keys.completed, 'completed');
+      handleList('bookmarks', keys.bookmarks, 'bookmarks');
+
+      if (inc.lastRead !== undefined) {
+        const next = JSON.stringify(inc.lastRead);
+        if (!existing.rawPresent.lastRead || strategy === 'replace') {
+          if (store.getItem(keys.lastRead) !== next) {
+            plannedWrites.set(keys.lastRead, next);
+            if (existing.rawPresent.lastRead) overwrittenCount++;
+          }
+        } else if (store.getItem(keys.lastRead) !== next) {
+          preservedCount++;
+        }
+      }
+
+      if (inc.readerPrefs !== undefined) {
+        const next = JSON.stringify(inc.readerPrefs);
+        if (!existing.rawPresent.prefs || strategy === 'replace') {
+          if (store.getItem(keys.prefs) !== next) {
+            plannedWrites.set(keys.prefs, next);
+            if (existing.rawPresent.prefs) overwrittenCount++;
+          }
+        } else if (store.getItem(keys.prefs) !== next) {
+          preservedCount++;
+        }
+      }
     }
   }
 
@@ -1454,10 +1744,29 @@ export function inspectBackupConflicts(
       }
     }
 
+    let granthConflict = false;
+    if (payload.data.granth) {
+      for (const gid of GRANTH_IDS) {
+        const inc = payload.data.granth[gid];
+        if (!inc) continue;
+        const keys = GRANTH_STORAGE_KEYS[gid];
+        const existing = readGranthEntryFromStorage(store, gid);
+        if (
+          (inc.lastRead !== undefined && existing.rawPresent.lastRead && store.getItem(keys.lastRead) !== JSON.stringify(inc.lastRead)) ||
+          (inc.readerPrefs !== undefined && existing.rawPresent.prefs && store.getItem(keys.prefs) !== JSON.stringify(inc.readerPrefs)) ||
+          (inc.completedSections && existing.entry.completedSections?.some(id => !inc.completedSections!.includes(id))) ||
+          (inc.bookmarks && existing.entry.bookmarks?.some(id => !inc.bookmarks!.includes(id)))
+        ) {
+          granthConflict = true;
+        }
+      }
+    }
+
     noteDatesConflict.sort();
     const totalConflictsCount =
       (japaConflict ? 1 : 0) +
       (saramrutConflict ? 1 : 0) +
+      (granthConflict ? 1 : 0) +
       (stotraConflict ? 1 : 0) +
       noteDatesConflict.length;
 
@@ -1475,6 +1784,7 @@ export function inspectBackupConflicts(
         japa: japaConflict,
         saramrut: saramrutConflict,
         parayanSessionMismatch,
+        granth: granthConflict,
         stotraPrefs: stotraConflict,
         noteDates: noteDatesConflict,
         totalConflictsCount,

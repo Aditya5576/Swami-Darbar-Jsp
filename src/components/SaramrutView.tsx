@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import {
   SARAMRUT_ADHYAYS,
   TOTAL_SARAMRUT_VERSES,
@@ -13,6 +13,8 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { templeSound } from '../utils/audioChime';
 import { useBackLayer } from '../utils/navigationStack';
+import { prepareSearchQuery, scoreSearchMatch } from '../utils/bilingualSearch';
+import { getIntentionalScrollBehavior, scrollContainerInstant } from '../utils/scrollNav';
 import {
   SARAMRUT_STORAGE_KEYS,
   SaramrutLastReadState as LastReadState,
@@ -115,7 +117,17 @@ function splitVerseAndMarker(verse: string): { body: string; marker: string } {
   };
 }
 
-export const SaramrutView: React.FC = () => {
+export interface SaramrutViewProps {
+  onBackToLibrary?: () => void;
+  initialAdhyayId?: number | null;
+  onInitialAdhyayHandled?: () => void;
+}
+
+export const SaramrutView: React.FC<SaramrutViewProps> = ({
+  onBackToLibrary,
+  initialAdhyayId,
+  onInitialAdhyayHandled,
+}) => {
   const { language, t } = useLanguage();
 
   // Persistent state (validated safely without mutating/resetting on init)
@@ -133,12 +145,19 @@ export const SaramrutView: React.FC = () => {
   const [showScheduleDays, setShowScheduleDays] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showAppearanceMenu, setShowAppearanceMenu] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
   const [completionToast, setCompletionToast] = useState<string | null>(null);
 
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const pendingRestorePercentRef = useRef<number | null>(null);
   const listScrollTopRef = useRef(0);
   const readerTopRef = useRef<HTMLDivElement | null>(null);
+
+  const setBarPercent = (pct: number) => {
+    const clamped = Math.max(0, Math.min(100, pct));
+    if (progressBarRef.current) {
+      progressBarRef.current.style.transform = `scaleX(${clamped / 100})`;
+    }
+  };
 
   // Refs prevent accidental writes during initial mount / StrictMode re-invocation
   const prevParayanModeRef = useRef(parayanMode);
@@ -230,7 +249,7 @@ export const SaramrutView: React.FC = () => {
       setShowAppearanceMenu(false);
       setActiveAdhyayId(id);
       pendingRestorePercentRef.current = typeof restorePercent === 'number' ? restorePercent : 0;
-      setScrollProgress(typeof restorePercent === 'number' ? restorePercent : 0);
+      setBarPercent(typeof restorePercent === 'number' ? restorePercent : 0);
       setLastRead(prev => ({
         adhyayId: id,
         scrollPercent:
@@ -251,20 +270,15 @@ export const SaramrutView: React.FC = () => {
     setActiveAdhyayId(null);
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
-        const scrollEl = document.getElementById('app-scroll-container');
-        if (scrollEl) {
-          scrollEl.scrollTo({ top: restoreTop, behavior: 'auto' });
-        } else {
-          window.scrollTo({ top: restoreTop, behavior: 'auto' });
-        }
+        scrollContainerInstant(restoreTop);
       });
     }
   }, []);
 
   useBackLayer(activeAdhyayId !== null, 'saramrut-adhyay', 'subview', closeAdhyay);
 
-  // Scroll restore or scroll-to-top when opening/switching an Adhyay
-  useEffect(() => {
+  // Instant scroll-to-top before paint on chapter switch; preserve intentional continue-reading restore
+  useLayoutEffect(() => {
     if (activeAdhyayId === null) return;
     if (typeof document !== 'undefined') {
       const active = document.activeElement as HTMLElement | null;
@@ -275,30 +289,40 @@ export const SaramrutView: React.FC = () => {
     const targetPct = pendingRestorePercentRef.current ?? 0;
     pendingRestorePercentRef.current = null;
 
-    const timer = window.setTimeout(() => {
+    if (targetPct <= 2) {
+      scrollContainerInstant(0);
+      return;
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      const behavior = getIntentionalScrollBehavior();
       const scrollEl = document.getElementById('app-scroll-container');
       if (scrollEl) {
-        if (targetPct > 2) {
-          const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
-          if (maxScroll > 0) {
-            scrollEl.scrollTo({ top: Math.round((targetPct / 100) * maxScroll), behavior: 'smooth' });
-            return;
+        const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
+        if (maxScroll > 0) {
+          const top = Math.round((targetPct / 100) * maxScroll);
+          if (behavior === 'smooth') {
+            scrollEl.scrollTo({ top, behavior });
+          } else {
+            scrollContainerInstant(top, scrollEl);
           }
-        }
-        scrollEl.scrollTo({ top: 0, behavior: 'auto' });
-        return;
-      }
-      if (targetPct > 2) {
-        const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-        if (docHeight > 0) {
-          window.scrollTo({ top: Math.round((targetPct / 100) * docHeight), behavior: 'smooth' });
           return;
         }
       }
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    }, 40);
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      if (docHeight > 0) {
+        const top = Math.round((targetPct / 100) * docHeight);
+        if (behavior === 'smooth') {
+          window.scrollTo({ top, behavior });
+        } else {
+          scrollContainerInstant(top);
+        }
+        return;
+      }
+      scrollContainerInstant(0);
+    });
 
-    return () => window.clearTimeout(timer);
+    return () => window.cancelAnimationFrame(rafId);
   }, [activeAdhyayId]);
 
   // Track reading scroll depth and persist lastRead progress
@@ -318,7 +342,7 @@ export const SaramrutView: React.FC = () => {
           ? scrollEl.scrollHeight - scrollEl.clientHeight
           : document.documentElement.scrollHeight - window.innerHeight;
         const pct = maxScroll > 0 ? Math.min(100, Math.max(0, Math.round((currentScroll / maxScroll) * 100))) : 0;
-        setScrollProgress(pct);
+        setBarPercent(pct);
 
         window.clearTimeout(saveTimeout);
         saveTimeout = window.setTimeout(() => {
@@ -369,33 +393,51 @@ export const SaramrutView: React.FC = () => {
     templeSound.playBell(520, 0.25);
   };
 
-  // Search across Adhyay numbers, titles, themes, and verses (returns optional matched snippet)
+  // Handle optional deep-link jump from Granth Sangrah / Universal Search
+  useEffect(() => {
+    if (!initialAdhyayId) return;
+    if (SARAMRUT_ADHYAYS.some(a => a.id === initialAdhyayId)) {
+      setActiveAdhyayId(initialAdhyayId);
+    }
+    onInitialAdhyayHandled?.();
+  }, [initialAdhyayId, onInitialAdhyayHandled]);
+
+  // Search across Adhyay numbers, titles, themes, and verses using shared bilingual search (returns optional matched snippet)
   const filteredAdhyays = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
+    const prepared = prepareSearchQuery(searchQuery);
+    if (!prepared) {
       return SARAMRUT_ADHYAYS.map(adhyay => ({ adhyay, matchedVerse: null as string | null }));
     }
 
-    // Normalize Marathi digits to ASCII so "१२" matches "12"
-    const normalizedDigits = q.replace(/[०-९]/g, d => String('०१२३४५६७८९'.indexOf(d)));
-
-    const results: { adhyay: SaramrutAdhyay; matchedVerse: string | null }[] = [];
+    const scored: { adhyay: SaramrutAdhyay; matchedVerse: string | null; score: number }[] = [];
     for (const adhyay of SARAMRUT_ADHYAYS) {
-      const idStr = String(adhyay.id);
-      const metaMatch =
-        idStr === normalizedDigits ||
-        adhyay.titleMr.toLowerCase().includes(q) ||
-        adhyay.titleEn.toLowerCase().includes(q) ||
-        adhyay.subtitleMr.toLowerCase().includes(q) ||
-        adhyay.subtitleEn.toLowerCase().includes(q);
+      const metaScore = scoreSearchMatch(
+        prepared,
+        [adhyay.id, adhyay.titleMr, adhyay.titleEn],
+        [adhyay.subtitleMr, adhyay.subtitleEn, 'saramrut', 'adhyay', 'सारामृत', 'अध्याय']
+      );
 
-      const verseMatch = adhyay.verses.find(v => v.toLowerCase().includes(q)) || null;
+      let verseMatch: string | null = null;
+      let verseScore = 0;
+      for (const v of adhyay.verses) {
+        const s = scoreSearchMatch(prepared, [v]);
+        if (s > verseScore) {
+          verseScore = s;
+          verseMatch = v;
+        }
+        if (s >= 100) break;
+      }
 
-      if (metaMatch || verseMatch) {
-        results.push({ adhyay, matchedVerse: verseMatch });
+      if (metaScore > 0 || verseScore > 0) {
+        scored.push({
+          adhyay,
+          matchedVerse: verseMatch,
+          score: Math.max(metaScore, verseScore),
+        });
       }
     }
-    return results;
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map(({ adhyay, matchedVerse }) => ({ adhyay, matchedVerse }));
   }, [searchQuery]);
 
   // ============================================================================
@@ -414,7 +456,7 @@ export const SaramrutView: React.FC = () => {
       <div ref={readerTopRef} className="max-w-3xl mx-auto space-y-3.5 pb-6">
         {/* Compact Sticky Reader Bar — stays compact inside mobile 15% sticky budget */}
         <div
-          className={`sticky top-0 z-20 rounded-2xl px-2.5 sm:px-4 border shadow-xs backdrop-blur-md transition-colors ${theme.topBar}`}
+          className={`sticky top-0 z-20 rounded-2xl px-2.5 sm:px-4 border shadow-xs transition-colors ${theme.topBar}`}
         >
           <div className="flex flex-nowrap items-center justify-between gap-2 min-h-[48px] py-1">
             <button
@@ -467,8 +509,9 @@ export const SaramrutView: React.FC = () => {
           {/* Hairline Reading Progress Track */}
           <div className="h-[2.5px] w-full bg-orange-950/10 overflow-hidden rounded-full">
             <div
-              className="h-full bg-orange-600 transition-[width] duration-150"
-              style={{ width: `${scrollProgress}%` }}
+              ref={progressBarRef}
+              className="h-full w-full bg-orange-600 origin-left"
+              style={{ transform: 'scaleX(0)' }}
             />
           </div>
 
@@ -774,6 +817,17 @@ export const SaramrutView: React.FC = () => {
                 : `21 Adhyays · ${TOTAL_SARAMRUT_VERSES.toLocaleString()} Ovis · Offline`}
             </p>
           </div>
+          {onBackToLibrary && (
+            <button
+              type="button"
+              onClick={onBackToLibrary}
+              className="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-amber-900/8 hover:bg-amber-900/15 text-[#4A2511] text-xs font-extrabold flex items-center gap-1 cursor-pointer transition shrink-0"
+              aria-label={language === 'mr' ? 'ग्रंथसंग्रहाकडे परत जा' : 'Back to Granth Sangrah'}
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xs:inline">{language === 'mr' ? 'ग्रंथसंग्रह' : 'Library'}</span>
+            </button>
+          )}
         </div>
 
         {/* Continue Reading CTA Card (prominent, full readable Adhyay title, exact scroll progress) */}
@@ -1086,7 +1140,7 @@ export const SaramrutView: React.FC = () => {
               onChange={e => setSearchQuery(e.target.value)}
               placeholder={t('saramrutSearchPlaceholder')}
               aria-label={t('saramrutSearchPlaceholder')}
-              className="w-full min-h-[46px] pl-10 pr-11 py-2 rounded-2xl bg-white border border-orange-200/80 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 shadow-2xs focus:outline-none focus:border-orange-500 transition"
+              className="w-full min-h-[46px] pl-10 pr-11 py-2 rounded-2xl bg-white border border-orange-200/80 text-base text-slate-900 placeholder:text-slate-400 shadow-2xs scroll-my-16 focus:outline-none focus:border-orange-500 transition"
             />
             {searchQuery && (
               <button

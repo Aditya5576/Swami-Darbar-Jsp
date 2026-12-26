@@ -7,6 +7,7 @@ import {
 } from './calendarMultiYear';
 
 export { SUPPORTED_YEARS, type SupportedYear };
+import { prepareSearchQuery, scoreSearchMatch } from './bilingualSearch';
 
 const MARATHI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
 const MARATHI_MONTH_NAMES = [
@@ -185,35 +186,40 @@ export function getYearlySpecialDays(
  * Search events and notes across a year
  */
 export function searchYear(query: string, year: number = 2026): DayData[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const qCompact = q.replace(/\s+/g, '');
+  const prepared = prepareSearchQuery(query);
+  if (!prepared) return [];
 
-  const textMatches = (val: string) => {
-    const lower = val.toLowerCase();
-    return lower.includes(q) || lower.replace(/\s+/g, '').includes(qCompact);
-  };
-
-  const matches: DayData[] = [];
+  const scored: Array<{ day: DayData; score: number }> = [];
   for (let m = 1; m <= 12; m++) {
     const days = getMonthDays(m, year);
     for (const day of days) {
-      const matchFestival = day.festivals.some(
-        f =>
-          textMatches(f.title) ||
-          textMatches(f.titleEn) ||
-          textMatches(f.description)
-      );
-      const matchTithi = textMatches(day.tithi);
-      const matchNakshatra = textMatches(day.nakshatra);
-      const matchDay = textMatches(day.marathiDayName);
-
-      if (matchFestival || matchTithi || matchNakshatra || matchDay) {
-        matches.push(day);
+      const primaryFields: (string | number | null | undefined)[] = [
+        day.date,
+        day.dayOfMonth,
+        day.marathiDayName,
+        day.tithi,
+        day.nakshatra,
+        ...day.festivals.flatMap(f => [f.title, f.titleEn]),
+      ];
+      const secondaryFields: (string | number | null | undefined)[] = [
+        day.marathiMonth,
+        day.paksha,
+        ...day.festivals.map(f => f.description),
+        day.isEkadashi ? 'ekadashi एकादशी' : '',
+        day.isSankashti ? 'sankashti संकष्टी' : '',
+        day.isPournima ? 'purnima pournima पौर्णिमा' : '',
+        day.isAmavasya ? 'amavasya अमावस्या' : '',
+        day.isSwamiSpecial ? 'swami स्वामी' : '',
+        day.isGuruPushya ? 'gurupushya गुरुपुष्यामृत' : '',
+      ];
+      const score = scoreSearchMatch(prepared, primaryFields, secondaryFields);
+      if (score > 0) {
+        scored.push({ day, score });
       }
     }
   }
-  return matches;
+  scored.sort((a, b) => b.score - a.score || a.day.date.localeCompare(b.day.date));
+  return scored.map(entry => entry.day);
 }
 
 // Backward compatibility helper

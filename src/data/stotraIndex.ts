@@ -1,3 +1,5 @@
+import { searchAndRank } from '../utils/bilingualSearch';
+
 export type StotraCategoryId =
   | 'all'
   | 'swami_datta'
@@ -522,17 +524,15 @@ export function filterStotras(
   category: StotraCategoryId,
   query: string
 ): StotraMeta[] {
-  const normalizedQuery = query.trim().toLowerCase();
-  return items.filter((item) => {
-    if (category !== 'all' && item.category !== category) {
-      return false;
-    }
-    if (!normalizedQuery) return true;
-    const haystack = [
-      item.titleMr,
-      item.titleEn,
-      item.subtitleMr,
-      item.subtitleEn,
+  const categoryFiltered = category === 'all'
+    ? items
+    : items.filter((item) => item.category === category);
+  if (!query.trim()) return categoryFiltered;
+  return searchAndRank(
+    categoryFiltered,
+    query,
+    (item) => [item.titleMr, item.titleEn, item.subtitleMr, item.subtitleEn],
+    (item) => [
       item.openingPreview,
       item.scriptLabelMr,
       item.scriptLabelEn,
@@ -540,10 +540,7 @@ export function filterStotras(
       item.recommendedDayEn || '',
       ...item.searchKeywords,
     ]
-      .join(' ')
-      .toLowerCase();
-    return haystack.includes(normalizedQuery);
-  });
+  );
 }
 
 export function getCategoryLabel(categoryId: StotraCategoryId, language: 'mr' | 'en'): string {

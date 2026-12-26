@@ -15,6 +15,12 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { templeSound } from '../utils/audioChime';
 import { toMarathiDigits } from '../data/saramrut';
+import { searchAndRank } from '../utils/bilingualSearch';
+import {
+  getIntentionalScrollBehavior,
+  scrollContainerInstant,
+  scrollElementToStartInstant,
+} from '../utils/scrollNav';
 import { MANTRA_VIBHAG_ITEMS, type MantraVibhagItem } from '../data/darbarMantraVibhagData';
 import {
   StotraReaderFontSize,
@@ -134,14 +140,15 @@ export const MantraVibhagReader: React.FC = () => {
   const theme = READER_THEMES[readerPrefs.theme];
   const font = FONT_SIZE_STYLES[readerPrefs.fontSize];
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
   const visibleItems = useMemo(() => {
-    if (!normalizedQuery) return MANTRA_VIBHAG_ITEMS;
-    return MANTRA_VIBHAG_ITEMS.filter(item => {
-      const haystack = `${item.order} ${item.heading} ${item.verses.join(' ')}`.toLowerCase();
-      return haystack.includes(normalizedQuery);
-    });
-  }, [normalizedQuery]);
+    if (!searchQuery.trim()) return MANTRA_VIBHAG_ITEMS;
+    return searchAndRank(
+      MANTRA_VIBHAG_ITEMS,
+      searchQuery,
+      item => [item.order, item.heading],
+      item => item.verses
+    );
+  }, [searchQuery]);
 
   const focusedIdx = focusedId
     ? MANTRA_VIBHAG_ITEMS.findIndex(item => item.id === focusedId)
@@ -157,9 +164,9 @@ export const MantraVibhagReader: React.FC = () => {
   const scrollTop = () => {
     const container = document.getElementById('app-scroll-container');
     if (container) {
-      container.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollContainerInstant(0, container);
     } else {
-      topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      scrollElementToStartInstant(topRef.current);
     }
   };
 
@@ -189,14 +196,14 @@ export const MantraVibhagReader: React.FC = () => {
       setSearchQuery('');
       window.setTimeout(() => {
         document.getElementById(`mantra-card-${id}`)?.scrollIntoView({
-          behavior: 'smooth',
+          behavior: getIntentionalScrollBehavior(),
           block: 'start',
         });
       }, 60);
       return;
     }
     document.getElementById(`mantra-card-${id}`)?.scrollIntoView({
-      behavior: 'smooth',
+      behavior: getIntentionalScrollBehavior(),
       block: 'start',
     });
   };
@@ -217,7 +224,7 @@ export const MantraVibhagReader: React.FC = () => {
       >
         {/* Sticky Reader Toolbar */}
         <div
-          className={`sticky top-0 z-20 rounded-t-2xl sm:rounded-t-3xl backdrop-blur-md border-b px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 ${theme.topBar}`}
+          className={`sticky top-0 z-20 rounded-t-2xl sm:rounded-t-3xl border-b px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 ${theme.topBar}`}
         >
           <p className={`text-xs sm:text-sm font-black min-w-0 leading-snug line-clamp-1 ${theme.heading}`}>
             {focusedItem
@@ -505,7 +512,7 @@ export const MantraVibhagReader: React.FC = () => {
                       : 'Search mantra (e.g. गायत्री, महामृत्युंजय, धन्वंतरी)'
                   }
                   aria-label={language === 'mr' ? 'मंत्र शोधा' : 'Search mantras'}
-                  className={`w-full min-h-[44px] pl-10 pr-10 py-2 rounded-2xl border text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-400/60 ${theme.panel}`}
+                  className={`w-full min-h-[44px] pl-10 pr-10 py-2 rounded-2xl border text-base font-medium scroll-my-16 focus:outline-none focus:ring-2 focus:ring-orange-400/60 ${theme.panel}`}
                 />
                 {searchQuery && (
                   <button
@@ -518,7 +525,7 @@ export const MantraVibhagReader: React.FC = () => {
                   </button>
                 )}
               </div>
-              {normalizedQuery && (
+              {searchQuery.trim() && (
                 <p className={`text-xs font-bold px-1 tabular-nums ${theme.numeral}`}>
                   {language === 'mr'
                     ? `${toMarathiDigits(visibleItems.length)} मंत्र जुळले`

@@ -21,6 +21,12 @@ import {
   loadStotraReaderPrefs,
   saveStotraReaderPrefs,
 } from '../utils/stotraPrefsStorage';
+import { prepareSearchQuery, scoreSearchMatch } from '../utils/bilingualSearch';
+import {
+  getIntentionalScrollBehavior,
+  scrollContainerInstant,
+  scrollElementToStartInstant,
+} from '../utils/scrollNav';
 
 const FONT_SIZE_STYLES: Record<
   StotraReaderFontSize,
@@ -179,15 +185,15 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
       const el = document.getElementById(
         `devotional-sec-${pendingScrollTarget.docId}-${pendingScrollTarget.sectionIdx}`
       );
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el?.scrollIntoView({ behavior: getIntentionalScrollBehavior(), block: 'start' });
       setPendingScrollTarget(null);
     }, 60);
     return () => window.clearTimeout(timer);
   }, [pendingScrollTarget, selectedId]);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const preparedQuery = useMemo(() => prepareSearchQuery(searchQuery), [searchQuery]);
   const searchResults = useMemo(() => {
-    if (!enableSearch || !normalizedQuery) return [];
+    if (!enableSearch || !preparedQuery) return [];
     const hits: Array<{
       docId: string;
       docTitleMr: string;
@@ -195,13 +201,18 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
       sectionIdx: number;
       heading: string;
       preview: string;
+      score: number;
     }> = [];
     for (const doc of documents) {
       doc.sections.forEach((sec, sIdx) => {
         const heading = sec.heading || '';
         const body = sec.verses.join(' ');
-        const haystack = `${heading} ${body} ${doc.titleMr} ${doc.titleEn}`.toLowerCase();
-        if (haystack.includes(normalizedQuery)) {
+        const score = scoreSearchMatch(
+          preparedQuery,
+          [heading, doc.titleMr, doc.titleEn],
+          [doc.subtitleMr, doc.subtitleEn, body]
+        );
+        if (score > 0) {
           hits.push({
             docId: doc.id,
             docTitleMr: doc.titleMr,
@@ -209,12 +220,13 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
             sectionIdx: sIdx,
             heading: heading || (language === 'mr' ? doc.titleMr : doc.titleEn),
             preview: sec.verses[0]?.split('\n')[0]?.slice(0, 72) || '',
+            score,
           });
         }
       });
     }
-    return hits;
-  }, [documents, enableSearch, normalizedQuery, language]);
+    return hits.sort((a, b) => b.score - a.score);
+  }, [documents, enableSearch, preparedQuery, language]);
 
   const selectSearchHit = (docId: string, sectionIdx: number) => {
     setShowAppearancePanel(false);
@@ -222,7 +234,7 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
     setSearchQuery('');
     if (docId === activeDoc.id) {
       const el = document.getElementById(`devotional-sec-${docId}-${sectionIdx}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el?.scrollIntoView({ behavior: getIntentionalScrollBehavior(), block: 'start' });
     } else {
       setSelectedId(docId);
       setPendingScrollTarget({ docId, sectionIdx });
@@ -240,16 +252,16 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
     setShowIndexPanel(false);
     const scrollContainer = document.getElementById('app-scroll-container');
     if (scrollContainer) {
-      scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollContainerInstant(0, scrollContainer);
     } else {
-      readerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      scrollElementToStartInstant(readerTopRef.current);
     }
   };
 
   const jumpToSection = (sectionIdx: number) => {
     setShowIndexPanel(false);
     const el = document.getElementById(`devotional-sec-${activeDoc.id}-${sectionIdx}`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el?.scrollIntoView({ behavior: getIntentionalScrollBehavior(), block: 'start' });
   };
 
   const handleRingBell = () => {
@@ -293,7 +305,7 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
                   onChange={e => setSearchQuery(e.target.value)}
                   placeholder={language === 'mr' ? searchPlaceholderMr : searchPlaceholderEn}
                   aria-label={language === 'mr' ? searchPlaceholderMr : searchPlaceholderEn}
-                  className="w-full min-h-[44px] pl-10 pr-10 py-2 rounded-2xl bg-white border border-orange-200/80 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 shadow-2xs"
+                  className="w-full min-h-[44px] pl-10 pr-10 py-2 rounded-2xl bg-white border border-orange-200/80 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200 text-base font-medium text-slate-900 placeholder:text-slate-400 scroll-my-16 shadow-2xs"
                 />
                 {searchQuery && (
                   <button
@@ -307,17 +319,17 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
                 )}
               </div>
 
-              {normalizedQuery && (
+              {preparedQuery && (
                 <div className="rounded-2xl bg-white border border-orange-200/80 shadow-xs p-2.5 sm:p-3 space-y-1.5 nav-transition-fade">
                   {searchResults.length === 0 ? (
                     <p className="text-xs font-medium text-slate-500 text-center py-2">
-                      {language === 'mr' ? 'कोणताही जुळणारा मंत्र सापडला नाही.' : 'No matching mantras found.'}
+                      {language === 'mr' ? 'कोणताही जुळणारा मजकूर सापडला नाही.' : 'No matching items found.'}
                     </p>
                   ) : (
                     <>
                       <p className="text-[11px] font-bold text-orange-700 px-1.5 tabular-nums">
                         {language === 'mr'
-                          ? `${toMarathiDigits(searchResults.length)} मंत्र सापडले`
+                          ? `${toMarathiDigits(searchResults.length)} परिणाम सापडले`
                           : `${searchResults.length} match${searchResults.length === 1 ? '' : 'es'}`}
                       </p>
                       <div className="max-h-60 overflow-y-auto divide-y divide-orange-100/80">
@@ -393,7 +405,7 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
       >
         {/* Sticky Reader Toolbar */}
         <div
-          className={`sticky top-0 z-20 rounded-t-2xl sm:rounded-t-3xl backdrop-blur-md border-b px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 ${theme.topBar}`}
+          className={`sticky top-0 z-20 rounded-t-2xl sm:rounded-t-3xl border-b px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 ${theme.topBar}`}
         >
           <p className={`text-xs sm:text-sm font-black min-w-0 leading-snug line-clamp-1 ${theme.heading}`}>
             {language === 'mr' ? activeDoc.titleMr : activeDoc.titleEn}
