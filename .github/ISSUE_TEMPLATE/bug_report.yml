@@ -1,0 +1,95 @@
+name: Bug Report
+description: Report a reproducible bug, display issue, or offline problem in the app.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve the app.
+        **Privacy warning:** Do **not** attach donation screenshots, UPI transaction IDs, bank details, phone numbers, personal backup files, API keys, or private information. Please redact or use dummy examples.
+
+  - type: input
+    id: app-version
+    attributes:
+      label: App Version
+      description: Version shown in the app header/What's New popup (for example, v2.7.0).
+      placeholder: v2.7.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: App Language
+      options:
+        - Marathi (मराठी)
+        - English
+        - Both / Language switching issue
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Calendar / Day Details
+        - Festivals
+        - Granth Sangrah / Saramrut / Reader
+        - Stotra / Mantra / Aarti / Nitya Seva
+        - Japa Mala
+        - Kendra Services / Donation / OCR / PDF
+        - Temple Gallery / YouTube Videos
+        - Offline Mode / PWA Install / Backup
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly and concisely.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. See error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Device, OS & Browser
+      description: Include phone/desktop model, OS version, browser name/version, installed PWA vs browser tab, and online/offline status.
+      placeholder: |
+        - Device:
+        - OS:
+        - Browser / PWA mode:
+        - Network (Online / Slow / Offline):
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety-check
+    attributes:
+      label: Privacy & Safety Check
+      options:
+        - label: I confirm this report contains no donation screenshots, UPI/bank details, personal backups, credentials, or private personal data.
+          required: true

@@ -1,0 +1,60 @@
+name: Feature Request
+description: Suggest an improvement, accessibility upgrade, or new feature for the app.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for sharing an idea to improve the app.
+        **Privacy warning:** Do **not** include personal contact details, donation screenshots, transaction IDs, bank details, credentials, or private files in your request.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Related Area
+      options:
+        - Calendar / Festivals
+        - Granth / Saramrut / Readers
+        - Japa Mala / Nitya Seva
+        - Offline / Performance / Backup
+        - Accessibility / Marathi-English UI
+        - Kendra Services / Gallery
+        - Documentation / Governance
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or need
+      description: Describe what challenge devotees, readers, or contributors currently face.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the improvement you would like to see, including Marathi/English or offline considerations if relevant.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or constraints
+      description: Mention any trade-offs, mobile/small-screen limits, or existing workarounds (optional).
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: scope-check
+    attributes:
+      label: Scope & Privacy Check
+      options:
+        - label: I understand official calendar data, religious texts, Darbar branding, and donation assets require explicit owner approval before changes.
+          required: true
+        - label: I confirm this request contains no sensitive personal, payment, or credential information.
+          required: true
