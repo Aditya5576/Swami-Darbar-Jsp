@@ -13,6 +13,7 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { templeSound } from '../utils/audioChime';
 import { useBackLayer } from '../utils/navigationStack';
+import { useOutsideDismiss } from '../hooks/useOutsideDismiss';
 import { prepareSearchQuery, scoreSearchMatch } from '../utils/bilingualSearch';
 import { getIntentionalScrollBehavior, scrollContainerInstant } from '../utils/scrollNav';
 import {
@@ -151,6 +152,10 @@ export const SaramrutView: React.FC<SaramrutViewProps> = ({
   const pendingRestorePercentRef = useRef<number | null>(null);
   const listScrollTopRef = useRef(0);
   const readerTopRef = useRef<HTMLDivElement | null>(null);
+  const topBarRef = useRef<HTMLDivElement | null>(null);
+  const closeAppearanceMenu = useCallback(() => setShowAppearanceMenu(false), []);
+  const topBarRefs = useMemo(() => [topBarRef], []);
+  useOutsideDismiss(showAppearanceMenu, topBarRefs, closeAppearanceMenu);
 
   const setBarPercent = (pct: number) => {
     const clamped = Math.max(0, Math.min(100, pct));
@@ -456,6 +461,7 @@ export const SaramrutView: React.FC<SaramrutViewProps> = ({
       <div ref={readerTopRef} className="max-w-3xl mx-auto space-y-3.5 pb-6">
         {/* Compact Sticky Reader Bar — stays compact inside mobile 15% sticky budget */}
         <div
+          ref={topBarRef}
           className={`sticky top-0 z-20 rounded-2xl px-2.5 sm:px-4 border shadow-xs transition-colors ${theme.topBar}`}
         >
           <div className="flex flex-nowrap items-center justify-between gap-2 min-h-[48px] py-1">

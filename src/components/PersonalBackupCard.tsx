@@ -184,8 +184,8 @@ export const PersonalBackupCard: React.FC = () => {
         setStatusMsg({
           type: 'err',
           text: isMr
-            ? 'निर्यात करण्यासाठी डिव्हाइसवर अद्याप कोणतीही जप, सारामृत किंवा दिनविशेष नोंद सेव्ह नाही.'
-            : 'No saved Japa, Saramrut, reader preferences, or calendar notes were found on this device yet.',
+            ? 'निर्यात करण्यासाठी डिव्हाइसवर अद्याप कोणतीही जप, सारामृत, दुर्गा/मल्हारी ग्रंथ किंवा दिनविशेष नोंद सेव्ह नाही.'
+            : 'No saved Japa, Saramrut, Durga/Malhari Granth, reader preferences, or calendar notes were found on this device yet.',
         });
       } else if (res.errorType === 'validation') {
         setStatusMsg({
@@ -215,8 +215,8 @@ export const PersonalBackupCard: React.FC = () => {
       setStatusMsg({
         type: 'ok',
         text: isMr
-          ? `बॅकअप फाईल डाऊनलोड सुरू झाले (${formatNum(res.counts.notesCount)} नोंदी, ${formatNum(res.counts.totalMalas)} माळा, ${formatNum(res.counts.saramrutCompletedCount)}/${formatNum(21)} अध्याय). कृपया डिव्हाइसवर JSON फाईल सेव्ह झाल्याची खात्री करा.`
-          : `Backup download started (${res.counts.notesCount} notes, ${res.counts.totalMalas} Malas, ${res.counts.saramrutCompletedCount}/21 Adhyays). Please verify the saved JSON file on your device.`,
+          ? `बॅकअप फाईल डाऊनलोड सुरू झाले (${formatNum(res.counts.notesCount)} नोंदी, ${formatNum(res.counts.totalMalas)} माळा, ${formatNum(res.counts.saramrutCompletedCount)}/${formatNum(21)} सारामृत अध्याय, ${formatNum(res.counts.granthCompletedCount ?? 0)} दुर्गा/मल्हारी ग्रंथ विभाग). कृपया डिव्हाइसवर JSON फाईल सेव्ह झाल्याची खात्री करा.`
+          : `Backup download started (${res.counts.notesCount} notes, ${res.counts.totalMalas} Malas, ${res.counts.saramrutCompletedCount}/21 Saramrut Adhyays, ${res.counts.granthCompletedCount ?? 0} Durga/Malhari Granth sections). Please verify the saved JSON file on your device.`,
       });
     } catch {
       setStatusMsg({
@@ -588,8 +588,8 @@ export const PersonalBackupCard: React.FC = () => {
           </h3>
           <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
             {isMr
-              ? 'तुमचा १०८ जपमाळ प्रवास, सारामृत पारायण प्रगती, स्तोत्र सेटिंग्ज आणि वैयक्तिक नोंदी डिव्हाइसवर JSON फाईल म्हणून जतन किंवा रिस्टोर करा.'
-              : 'Export or restore your 108 Japa count, Saramrut Parayan progress, Stotra reader preferences, and personal notes locally as JSON.'}
+              ? 'तुमचा १०८ जपमाळ प्रवास, सारामृत व दुर्गा/मल्हारी सप्तशती ग्रंथ पारायण प्रगती, वाचक सेटिंग्ज आणि वैयक्तिक नोंदी डिव्हाइसवर JSON फाईल म्हणून जतन किंवा रिस्टोर करा.'
+              : 'Export or restore your 108 Japa count, Saramrut & Durga/Malhari Saptashati Granth progress, reader preferences, and personal notes locally as JSON.'}
           </p>
         </div>
       </div>
@@ -694,6 +694,12 @@ export const PersonalBackupCard: React.FC = () => {
               {isMr ? 'नवीन नोंदी:' : 'New notes:'}{' '}
               {formatNum(pendingRestore.preview.additions.newNoteDatesCount)}
             </div>
+            {(pendingRestore.preview.incoming.granthCompletedCount ?? 0) > 0 && (
+              <div className="bg-white rounded-lg px-2.5 py-1.5 border border-orange-200/70 col-span-2">
+                {isMr ? 'दुर्गा व मल्हारी ग्रंथ पूर्ण विभाग:' : 'Durga & Malhari Granth sections:'}{' '}
+                {formatNum(pendingRestore.preview.incoming.granthCompletedCount ?? 0)}
+              </div>
+            )}
           </div>
 
           {!previewStorageOk ? (

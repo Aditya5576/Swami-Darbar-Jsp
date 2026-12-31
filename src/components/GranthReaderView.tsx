@@ -1,15 +1,12 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Info,
   Moon,
   ScrollText,
@@ -18,11 +15,11 @@ import {
 } from 'lucide-react';
 import type { ReaderFontSize, ReaderTheme } from '../data/saramrut';
 import { toMarathiDigits } from '../data/saramrut';
-import { getIntentionalScrollBehavior, scrollContainerInstant } from '../utils/scrollNav';
+import { scrollContainerInstant } from '../utils/scrollNav';
+import { useOutsideDismiss } from '../hooks/useOutsideDismiss';
 import type {
   GranthBlock,
   GranthDocument,
-  GranthEditorialNote,
   GranthSection,
   GranthTextBlock,
   GranthVerseBlock,
@@ -227,10 +224,13 @@ export const GranthReaderView: React.FC<GranthReaderViewProps> = ({
   const { language } = useLanguage();
   const isMr = language === 'mr';
   const [showAppearanceMenu, setShowAppearanceMenu] = useState(false);
-  const [showNotes, setShowNotes] = useState(false);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
   const restoredForSectionRef = useRef<string | null>(null);
   const lastReportedRef = useRef<number>(-1);
+  const topBarRef = useRef<HTMLDivElement | null>(null);
+  const closeAppearanceMenu = useCallback(() => setShowAppearanceMenu(false), []);
+  const topBarRefs = useMemo(() => [topBarRef], []);
+  useOutsideDismiss(showAppearanceMenu, topBarRefs, closeAppearanceMenu);
 
   const setBarPercent = (pct: number) => {
     const clamped = Math.max(0, Math.min(100, pct));
@@ -242,19 +242,13 @@ export const GranthReaderView: React.FC<GranthReaderViewProps> = ({
   const theme = THEME_STYLES[prefs.theme];
   const fontConfig = FONT_SIZE_CLASSES[prefs.fontSize];
 
-  const sectionNotes = useMemo<GranthEditorialNote[]>(
-    () => doc.editorialNotes.filter(n => n.sectionId === section.id),
-    [doc.editorialNotes, section.id]
-  );
-
-  const noteIdSet = useMemo(() => new Set(sectionNotes.map(n => n.id)), [sectionNotes]);
   const isTableSection = section.id === 'ds_utsav_table';
   const prevSection = sectionIndex > 0 ? doc.sections[sectionIndex - 1] : null;
   const nextSection = sectionIndex < totalSections - 1 ? doc.sections[sectionIndex + 1] : null;
 
   // Promote opening invocation / matching section title headings into the centered Saramrut-style <header>
   // while keeping EVERY source block rendered verbatim exactly once (zero drops, zero duplicates).
-  const { headerInvocation, headerTitleBlock, bodyStartIndex, hasPendingInSection } = useMemo(() => {
+  const { headerInvocation, headerTitleBlock, bodyStartIndex } = useMemo(() => {
     let idx = 0;
     let inv: GranthTextBlock | null = null;
     let titleBlk: GranthTextBlock | null = null;
@@ -279,12 +273,10 @@ export const GranthReaderView: React.FC<GranthReaderViewProps> = ({
       idx += 1;
     }
 
-    const hasPending = section.blocks.some(b => b.u === 'U-01');
     return {
       headerInvocation: inv,
       headerTitleBlock: titleBlk,
       bodyStartIndex: idx,
-      hasPendingInSection: hasPending,
     };
   }, [section.blocks, section.titleMr, isTableSection]);
 
@@ -294,7 +286,6 @@ export const GranthReaderView: React.FC<GranthReaderViewProps> = ({
   );
 
   useEffect(() => {
-    setShowNotes(false);
     setShowAppearanceMenu(false);
     lastReportedRef.current = -1;
   }, [section.id]);
@@ -348,63 +339,28 @@ export const GranthReaderView: React.FC<GranthReaderViewProps> = ({
     };
   }, [section.id, onScrollProgress]);
 
-  const handleJumpToNotes = () => {
-    setShowNotes(true);
-    requestAnimationFrame(() => {
-      document
-        .getElementById('granth-editorial-notes')
-        ?.scrollIntoView({ behavior: getIntentionalScrollBehavior(), block: 'start' });
-    });
-  };
+  // Editorial notes remain preserved internally in the Granth data modules and are hidden from normal reading.
+  const renderNoteMarker = (_noteId: string | undefined) => null;
 
-  const renderNoteMarker = (noteId: string | undefined) => {
-    if (!noteId || !noteIdSet.has(noteId)) return null;
-    return (
-      <button
-        type="button"
-        onClick={handleJumpToNotes}
-        className={`ml-1 align-super text-[10.5px] font-bold leading-none px-0.5 opacity-60 hover:opacity-100 underline decoration-dotted underline-offset-2 cursor-pointer ${theme.numeral}`}
-        aria-label={isMr ? `संपादकीय टीप ${noteId} पहा` : `View editorial note ${noteId}`}
-        title={isMr ? `संपादकीय टीप (${noteId})` : `Editorial note (${noteId})`}
-      >
-        *
-      </button>
-    );
-  };
-
-  const renderU01Banner = (noteId: string | undefined, idx: number) => (
+  const renderU01Banner = (_noteId: string | undefined, idx: number) => (
     <div
       key={idx}
-      className={`my-5 rounded-2xl border p-4 sm:p-5 space-y-2 ${theme.pendingBox}`}
+      className={`my-5 rounded-2xl border p-4 sm:p-5 space-y-1.5 ${theme.noteBox}`}
       role="note"
     >
       <div className="flex items-start gap-2.5">
-        <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
-        <div className="space-y-1.5">
-          <p className="font-extrabold text-sm">
-            {isMr ? 'मालक पडताळणी प्रलंबित (U-01)' : 'Owner Verification Pending (U-01)'}
+        <Info className={`w-5 h-5 shrink-0 mt-0.5 ${theme.numeral}`} aria-hidden="true" />
+        <div className="space-y-1">
+          <p className={`font-bold text-sm ${theme.heading}`}>
+            {isMr ? 'मूळ ग्रंथातून वाचन करावे' : 'Please refer to the printed book'}
           </p>
-          <p className="text-[13.5px] leading-relaxed font-medium">
+          <p className="text-[13.5px] leading-relaxed">
             {isMr
-              ? 'मूळ प्रकाशित पुस्तकातील (पान १७) ४७-वर्णी मंत्रातील काही संदिग्ध जोडाक्षरांची मालकांकडून प्रत्यक्ष पडताळणी बाकी असल्यामुळे हा मंत्र येथे सुरक्षिततेसाठी अपूर्ण स्वरूपात दिलेला नाही.'
-              : 'The 47-varna mantra (printed page 17) contains ambiguous Devanagari conjuncts awaiting owner verification from the printed book. It is intentionally withheld here rather than displaying an unverified or incomplete mantra.'}
-          </p>
-          <p className="text-xs opacity-80">
-            {isMr
-              ? 'कृपया प्रत्यक्ष मूळ ग्रंथातून मंत्र वाचावा.'
-              : 'Please recite this mantra from the printed book until verified.'}
+              ? 'हा ४७-वर्णी मंत्र सध्या या डिजिटल आवृत्तीत उपलब्ध नाही. कृपया अचूक पठणासाठी मूळ प्रकाशित ग्रंथाचा संदर्भ घ्यावा.'
+              : 'This 47-varna mantra is currently unavailable in this digital edition. Please recite it directly from the printed book.'}
           </p>
         </div>
       </div>
-      {noteId && noteIdSet.has(noteId) && (
-        <button
-          type="button"
-          onClick={handleJumpToNotes}
-          className="text-xs font-bold underline underline-offset-2 cursor-pointer"
-        >
-          {isMr ? `संपादकीय टीप पहा (${noteId})` : `View editorial note (${noteId})`}
-        </button>
-      )}
     </div>
   );
 
@@ -643,6 +599,7 @@ export const GranthReaderView: React.FC<GranthReaderViewProps> = ({
     <div className="max-w-3xl mx-auto space-y-3.5 pb-6">
       {/* Compact Sticky Reader Bar — identical rhythm & touch targets to SaramrutView */}
       <div
+        ref={topBarRef}
         className={`sticky top-0 z-20 rounded-2xl px-2.5 sm:px-4 border shadow-xs transition-colors ${theme.topBar}`}
       >
         <div className="flex flex-nowrap items-center justify-between gap-2 min-h-[48px] py-1">
@@ -919,59 +876,6 @@ export const GranthReaderView: React.FC<GranthReaderViewProps> = ({
               ? `विभाग ${toMarathiDigits(sectionIndex + 1)} / ${toMarathiDigits(totalSections)}`
               : `Section ${sectionIndex + 1} of ${totalSections}`}
           </p>
-
-          {/* Unobtrusive provenance & separately accessible collapsible editorial notes */}
-          <div className="space-y-2.5 pt-2">
-            <p className={`text-center text-[11px] leading-relaxed ${theme.muted}`}>
-              {isMr
-                ? 'मूळ प्रकाशित मराठी व संस्कृत मजकूर जसा आहे तसे जतन · AI-प्रूफरीड (मालक पडताळणी प्रलंबित)'
-                : 'Original printed Marathi & Sanskrit preserved verbatim · AI-proofread (owner verification pending)'}
-              {hasPendingInSection
-                ? isMr
-                  ? ' · U-01 मंत्र प्रलंबित'
-                  : ' · U-01 mantra pending'
-                : ''}
-            </p>
-
-            {sectionNotes.length > 0 && (
-              <section
-                id="granth-editorial-notes"
-                className={`rounded-2xl border overflow-hidden ${theme.noteBox}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setShowNotes(v => !v)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 text-xs font-bold">
-                    <Info className="w-4 h-4 shrink-0" />
-                    <span>
-                      {isMr
-                        ? `संपादकीय टिपा (${toMarathiDigits(sectionNotes.length)})`
-                        : `Editorial Notes (${sectionNotes.length})`}
-                    </span>
-                  </span>
-                  {showNotes ? (
-                    <ChevronUp className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 shrink-0" />
-                  )}
-                </button>
-                {showNotes && (
-                  <div className={`px-4 pb-3.5 pt-2 border-t space-y-2.5 text-xs leading-relaxed ${theme.divider}`}>
-                    {sectionNotes.map(note => (
-                      <div key={note.id} className="space-y-0.5">
-                        <p className="font-bold">
-                          {note.id} · {isMr ? `पान ${note.printedPage}` : `p. ${note.printedPage}`} ({note.ref})
-                        </p>
-                        <p className="opacity-90">{note.note}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-          </div>
         </footer>
       </article>
     </div>

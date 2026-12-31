@@ -2,6 +2,7 @@ export interface TemplePhoto {
   id: string;
   baseUrl: string;
   index: number;
+  takenAt?: number;
 }
 
 export interface TempleGalleryResponse {
@@ -13,6 +14,25 @@ export interface TempleGalleryResponse {
   totalCount: number;
   fetchedAt: string;
   source: 'live' | 'cache' | 'fallback';
+  order?: 'newest' | 'album';
+}
+
+/**
+ * Counts how many photo URLs in `nextPhotos` were not present in `prevPhotos`.
+ * Handles additions even when album count stays unchanged (e.g., replace/reorder).
+ */
+export function countNewlyAddedPhotos(
+  prevPhotos: ReadonlyArray<Pick<TemplePhoto, 'baseUrl'>>,
+  nextPhotos: ReadonlyArray<Pick<TemplePhoto, 'baseUrl'>>
+): number {
+  const prevUrls = new Set(prevPhotos.map(p => p.baseUrl));
+  let added = 0;
+  for (const photo of nextPhotos) {
+    if (!prevUrls.has(photo.baseUrl)) {
+      added += 1;
+    }
+  }
+  return added;
 }
 
 export const TEMPLE_ALBUM_INFO = {

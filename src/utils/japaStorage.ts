@@ -57,21 +57,154 @@ function parseStrictNonNegativeInt(
   return { value: parsed, malformed: false };
 }
 
+export const JAPA_STATE_JOURNAL_KEY = 'swami_japa_state_journal_v1';
+
+interface JapaJournalRecord {
+  v: 1;
+  prevCount: number;
+  prevMalas: number;
+  nextCount: number;
+  nextMalas: number;
+}
+
+export interface JapaStatePair {
+  japaCount: number;
+  totalMalas: number;
+}
+
+export interface AtomicJapaWriteResult {
+  ok: boolean;
+  committed: 'next' | 'prev' | 'journal_pending';
+  state: JapaStatePair;
+  rolledBack: boolean;
+  errorType?: StorageWriteErrorType;
+}
+
+function parseJournalRecord(raw: string | null): JapaJournalRecord | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<JapaJournalRecord>;
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
+    const isCount = (n: unknown): n is number =>
+      typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n < MAX_JAPA_BEADS;
+    const isMalas = (n: unknown): n is number =>
+      typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+    if (
+      !isCount(parsed.prevCount) ||
+      !isMalas(parsed.prevMalas) ||
+      !isCount(parsed.nextCount) ||
+      !isMalas(parsed.nextMalas)
+    ) {
+      return null;
+    }
+    return {
+      v: 1,
+      prevCount: parsed.prevCount,
+      prevMalas: parsed.prevMalas,
+      nextCount: parsed.nextCount,
+      nextMalas: parsed.nextMalas,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeCount(value: number): number {
+  return Number.isSafeInteger(value) && value >= 0 && value < MAX_JAPA_BEADS ? value : 0;
+}
+
+function sanitizeMalas(value: number): number {
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function resolveDefaultStorage(): Storage | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure shared split-brain recovery helper used by both `loadJapaProgress` and
+ * `personalBackup.ts` so reload recovery and backup export always agree on the
+ * authoritative Japa state without modifying legacy keys.
+ */
+export function resolveRecoveredJapaPair(
+  rawCount: string | null,
+  rawMalas: string | null,
+  rawJournal: string | null
+): {
+  japaCount: number;
+  totalMalas: number;
+  countMalformed: boolean;
+  malasMalformed: boolean;
+  hasRawKeys: boolean;
+  recoveredFromJournal: boolean;
+} {
+  const malasParsed = parseStrictNonNegativeInt(rawMalas);
+  const countParsed = parseStrictNonNegativeInt(rawCount, MAX_JAPA_BEADS);
+  const hasRawKeys = rawCount !== null || rawMalas !== null;
+
+  let japaCount = countParsed.value ?? 0;
+  let totalMalas = malasParsed.value ?? 0;
+  let recoveredFromJournal = false;
+
+  // Recover ONLY if legacy keys are genuinely half-written relative to a valid pending journal
+  // (never overrides corrupt legacy values or a complete external backup restore).
+  const journal = parseJournalRecord(rawJournal);
+  if (
+    journal &&
+    !countParsed.malformed &&
+    !malasParsed.malformed &&
+    countParsed.value !== null &&
+    malasParsed.value !== null
+  ) {
+    const countMatchesPrev = countParsed.value === journal.prevCount;
+    const countMatchesNext = countParsed.value === journal.nextCount;
+    const malasMatchesPrev = malasParsed.value === journal.prevMalas;
+    const malasMatchesNext = malasParsed.value === journal.nextMalas;
+    const isSplitWrite =
+      (countMatchesNext && malasMatchesPrev) || (countMatchesPrev && malasMatchesNext);
+    if (isSplitWrite) {
+      japaCount = journal.nextCount;
+      totalMalas = journal.nextMalas;
+      recoveredFromJournal = true;
+    }
+  }
+
+  return {
+    japaCount,
+    totalMalas,
+    countMalformed: countParsed.malformed,
+    malasMalformed: malasParsed.malformed,
+    hasRawKeys,
+    recoveredFromJournal,
+  };
+}
+
 /**
  * Safely reads saved Japa bead count and Mala total without mutating or
  * overwriting existing storage during initialization.
+ * If an interrupted partial write left legacy keys split-brain matching an
+ * active recovery journal (`prev` vs `next`), recovers the complete atomic `next`
+ * state in memory so a completed mala is never lost or duplicated across reload.
  */
-export function loadJapaProgress(): LoadedJapaProgress {
+export function loadJapaProgress(explicitStorage?: Storage | null): LoadedJapaProgress {
   let rawMalas: string | null = null;
   let rawCount: string | null = null;
+  let rawJournal: string | null = null;
   let storageAvailable = true;
 
   try {
-    if (typeof localStorage === 'undefined') {
+    const store = explicitStorage !== undefined ? explicitStorage : resolveDefaultStorage();
+    if (!store) {
       storageAvailable = false;
     } else {
-      rawMalas = localStorage.getItem(TOTAL_MALAS_KEY);
-      rawCount = localStorage.getItem(JAPA_COUNT_KEY);
+      rawMalas = store.getItem(TOTAL_MALAS_KEY);
+      rawCount = store.getItem(JAPA_COUNT_KEY);
+      rawJournal = store.getItem(JAPA_STATE_JOURNAL_KEY);
     }
   } catch {
     return {
@@ -83,21 +216,216 @@ export function loadJapaProgress(): LoadedJapaProgress {
     };
   }
 
-  const malasParsed = parseStrictNonNegativeInt(rawMalas);
-  const countParsed = parseStrictNonNegativeInt(rawCount, MAX_JAPA_BEADS);
+  const resolved = resolveRecoveredJapaPair(rawCount, rawMalas, rawJournal);
 
   return {
-    japaCount: countParsed.value ?? 0,
-    totalMalas: malasParsed.value ?? 0,
+    japaCount: resolved.japaCount,
+    totalMalas: resolved.totalMalas,
     storageAvailable,
-    hadMalformedJapaCount: countParsed.malformed,
-    hadMalformedTotalMalas: malasParsed.malformed,
+    hadMalformedJapaCount: resolved.countMalformed,
+    hadMalformedTotalMalas: resolved.malasMalformed,
+  };
+}
+
+function tryRestoreLegacyKey(store: Storage, key: string, prevRaw: string | null): boolean {
+  try {
+    if (prevRaw === null) {
+      if (typeof store.removeItem === 'function') {
+        store.removeItem(key);
+      }
+    } else {
+      store.setItem(key, prevRaw);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Atomically persists a Japa state transition across both legacy keys
+ * (`swami_current_japa_count` and `swami_total_malas`) using a write-ahead
+ * single-key journal + rollback:
+ * 1. Writes the atomic journal FIRST (if it fails, legacy keys are untouched).
+ * 2. Writes both legacy keys; if either fails, rolls back both legacy keys AND
+ *    clears the journal.
+ * 3. If rollback itself fails (simulated hard crash/persistent write failure),
+ *    leaves the atomic journal intact so `loadJapaProgress()` recovers the full
+ *    `next` pair with zero lost or duplicated malas.
+ * 4. On full commit, deletes the temporary journal so legacy keys remain the sole
+ *    steady-state source of truth (100% compatible with personal backup/restore).
+ */
+export function persistJapaTransitionAtomic(
+  prev: JapaStatePair,
+  next: JapaStatePair,
+  explicitStorage?: Storage | null
+): AtomicJapaWriteResult {
+  const safePrev: JapaStatePair = {
+    japaCount: sanitizeCount(prev.japaCount),
+    totalMalas: sanitizeMalas(prev.totalMalas),
+  };
+  const safeNext: JapaStatePair = {
+    japaCount: sanitizeCount(next.japaCount),
+    totalMalas: sanitizeMalas(next.totalMalas),
+  };
+
+  let store: Storage | null = null;
+  try {
+    store = explicitStorage !== undefined ? explicitStorage : resolveDefaultStorage();
+  } catch (err) {
+    return {
+      ok: false,
+      committed: 'prev',
+      state: safePrev,
+      rolledBack: true,
+      errorType: classifyStorageError(err),
+    };
+  }
+  if (!store) {
+    return {
+      ok: false,
+      committed: 'prev',
+      state: safePrev,
+      rolledBack: true,
+      errorType: 'unavailable',
+    };
+  }
+
+  let prevRawCount: string | null = null;
+  let prevRawMalas: string | null = null;
+  try {
+    prevRawCount = store.getItem(JAPA_COUNT_KEY);
+    prevRawMalas = store.getItem(TOTAL_MALAS_KEY);
+  } catch (err) {
+    return {
+      ok: false,
+      committed: 'prev',
+      state: safePrev,
+      rolledBack: true,
+      errorType: classifyStorageError(err),
+    };
+  }
+
+  const updateCount = safeNext.japaCount !== safePrev.japaCount || prevRawCount === null;
+  const updateMalas = safeNext.totalMalas !== safePrev.totalMalas || prevRawMalas === null;
+
+  // Fast path: single-key bead increment (no mala boundary crossed)
+  if (updateCount && !updateMalas) {
+    try {
+      store.setItem(JAPA_COUNT_KEY, String(safeNext.japaCount));
+      return { ok: true, committed: 'next', state: safeNext, rolledBack: false };
+    } catch (err) {
+      return {
+        ok: false,
+        committed: 'prev',
+        state: safePrev,
+        rolledBack: true,
+        errorType: classifyStorageError(err),
+      };
+    }
+  }
+  if (!updateCount && updateMalas) {
+    try {
+      store.setItem(TOTAL_MALAS_KEY, String(safeNext.totalMalas));
+      return { ok: true, committed: 'next', state: safeNext, rolledBack: false };
+    } catch (err) {
+      return {
+        ok: false,
+        committed: 'prev',
+        state: safePrev,
+        rolledBack: true,
+        errorType: classifyStorageError(err),
+      };
+    }
+  }
+  if (!updateCount && !updateMalas) {
+    return { ok: true, committed: 'next', state: safeNext, rolledBack: false };
+  }
+
+  // Dual-key atomic path (completion 107 -> 0+M+1, undo 0+M -> 107+M-1, resetAll -> 0+0)
+  const journalPayload: JapaJournalRecord = {
+    v: 1,
+    prevCount: safePrev.japaCount,
+    prevMalas: safePrev.totalMalas,
+    nextCount: safeNext.japaCount,
+    nextMalas: safeNext.totalMalas,
+  };
+
+  try {
+    store.setItem(JAPA_STATE_JOURNAL_KEY, JSON.stringify(journalPayload));
+  } catch (err) {
+    // Journal failed before touching either legacy key -> storage remains cleanly at safePrev
+    return {
+      ok: false,
+      committed: 'prev',
+      state: safePrev,
+      rolledBack: true,
+      errorType: classifyStorageError(err),
+    };
+  }
+
+  let countWritten = false;
+  let malasWritten = false;
+  let writeError: unknown = null;
+
+  try {
+    store.setItem(JAPA_COUNT_KEY, String(safeNext.japaCount));
+    countWritten = true;
+    store.setItem(TOTAL_MALAS_KEY, String(safeNext.totalMalas));
+    malasWritten = true;
+  } catch (err) {
+    writeError = err;
+  }
+
+  if (countWritten && malasWritten) {
+    try {
+      if (typeof store.removeItem === 'function') {
+        store.removeItem(JAPA_STATE_JOURNAL_KEY);
+      }
+    } catch {
+      // Harmless: journal matches committed legacy values identically
+    }
+    return { ok: true, committed: 'next', state: safeNext, rolledBack: false };
+  }
+
+  // Partial failure: attempt full rollback of any modified legacy key + journal cleanup
+  const rollbackCountOk = countWritten
+    ? tryRestoreLegacyKey(store, JAPA_COUNT_KEY, prevRawCount)
+    : true;
+  const rollbackMalasOk = malasWritten
+    ? tryRestoreLegacyKey(store, TOTAL_MALAS_KEY, prevRawMalas)
+    : true;
+
+  if (rollbackCountOk && rollbackMalasOk) {
+    try {
+      if (typeof store.removeItem === 'function') {
+        store.removeItem(JAPA_STATE_JOURNAL_KEY);
+      }
+    } catch {
+      // Wait: if journal couldn't be removed while legacy keys are cleanly back at prev,
+      // reload split-brain guard ignores journal when BOTH legacy keys match prev!
+    }
+    return {
+      ok: false,
+      committed: 'prev',
+      state: safePrev,
+      rolledBack: true,
+      errorType: classifyStorageError(writeError),
+    };
+  }
+
+  // Hard failure where rollback also failed: keep the atomic journal intact so reload recovers safeNext!
+  return {
+    ok: false,
+    committed: 'journal_pending',
+    state: safeNext,
+    rolledBack: false,
+    errorType: classifyStorageError(writeError),
   };
 }
 
 export function saveJapaCount(japaCount: number): StorageWriteResult {
-  const safeCount =
-    Number.isSafeInteger(japaCount) && japaCount >= 0 && japaCount < MAX_JAPA_BEADS ? japaCount : 0;
+  const safeCount = sanitizeCount(japaCount);
   try {
     if (typeof localStorage === 'undefined') {
       return { ok: false, errorType: 'unavailable' };
@@ -110,7 +438,7 @@ export function saveJapaCount(japaCount: number): StorageWriteResult {
 }
 
 export function saveTotalMalas(totalMalas: number): StorageWriteResult {
-  const safeMalas = Number.isSafeInteger(totalMalas) && totalMalas >= 0 ? totalMalas : 0;
+  const safeMalas = sanitizeMalas(totalMalas);
   try {
     if (typeof localStorage === 'undefined') {
       return { ok: false, errorType: 'unavailable' };
@@ -123,13 +451,15 @@ export function saveTotalMalas(totalMalas: number): StorageWriteResult {
 }
 
 export function saveJapaProgress(japaCount: number, totalMalas?: number): StorageWriteResult {
-  const countResult = saveJapaCount(japaCount);
-  if (!countResult.ok) return countResult;
-
   if (typeof totalMalas === 'number') {
-    return saveTotalMalas(totalMalas);
+    const current = loadJapaProgress();
+    const res = persistJapaTransitionAtomic(
+      { japaCount: current.japaCount, totalMalas: current.totalMalas },
+      { japaCount, totalMalas }
+    );
+    return res.ok ? { ok: true } : { ok: false, errorType: res.errorType };
   }
-  return { ok: true };
+  return saveJapaCount(japaCount);
 }
 
 export interface JapaTransitionState {

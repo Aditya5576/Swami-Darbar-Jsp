@@ -2,7 +2,7 @@
   "name": "swami-samarth-seva-darbar-jaysingpur",
   "description": "Offline-first devotional PWA for Shree Swami Samarth Seva Darbar, Jaysingpur featuring Marathi/English Panchang calendar, Rahu Kaal, complete 21-Adhyay Charitra Saramrut, 108 Japa Mala, Tarak Mantra, Swaamirajmaaulii bhajans, 2G/3G Data-Saver, and on-device Offline Audio Vault.",
   "private": true,
-  "version": "2.6.0",
+  "version": "2.7.0",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -12,7 +12,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts",
+    "test": "tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts src/utils/granthAndSearch.test.ts src/utils/mp088Checks.test.ts src/utils/mp089Checks.test.ts",
     "clean": "node --input-type=module -e \"import fs from 'node:fs'; for (const target of ['dist', 'server.js']) fs.rmSync(target, { recursive: true, force: true });\"",
     "lint": "tsc --noEmit"
   },

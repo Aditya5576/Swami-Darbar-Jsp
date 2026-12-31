@@ -76,7 +76,19 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
   const [timerSuccessMsg, setTimerSuccessMsg] = useState<string | null>(null);
 
   const todayInfo = getTodayDateInfo();
-  const todayMessage = buildTodayNotificationMessage(todayInfo.dayData, language);
+  const todayMessage = todayInfo.isSupported
+    ? buildTodayNotificationMessage(todayInfo.dayData, language)
+    : language === 'mr'
+    ? {
+        title: `॥ श्री स्वामी समर्थ ॥ (${todayInfo.civilDateStr})`,
+        body: 'आजच्या वर्षाचे पंचांग या अ‍ॅपमध्ये उपलब्ध नाही (केवळ २०२६–२०२८ समर्थित).',
+        badgeIcon: '/pwa-192x192.png',
+      }
+    : {
+        title: `॥ Shree Swami Samarth ॥ (${todayInfo.civilDateStr})`,
+        body: 'Panchang data is unavailable for this year in this app (supported: 2026–2028).',
+        badgeIcon: '/pwa-192x192.png',
+      };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -351,6 +363,15 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         );
         return;
       }
+    }
+
+    if (!todayInfo.isSupported) {
+      setErrorMessage(
+        language === 'mr'
+          ? `आजच्या वर्षासाठी (${todayInfo.civilDateStr}) पंचांग सूचना उपलब्ध नाही (केवळ २०२६–२०२८).`
+          : `Daily Panchang alerts are unavailable for ${todayInfo.civilDateStr} (supported: 2026–2028).`
+      );
+      return;
     }
 
     const success = await sendDailyNotification(

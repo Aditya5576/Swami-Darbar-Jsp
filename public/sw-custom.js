@@ -319,26 +319,64 @@ self.addEventListener('message', (event) => {
           return;
         }
         try {
-          const cache = await caches.open(cacheName);
+          const cacheNames = typeof caches.keys === 'function' ? await caches.keys() : [];
           let refreshedCount = 0;
+          let fallbackCache = null;
+
+          const hasWorkboxEntry = async (url) => {
+            for (const name of cacheNames) {
+              if (!name.startsWith('workbox-precache-')) continue;
+              const wb = await caches.open(name);
+              const match = await wb.match(url, { ignoreSearch: true });
+              if (match && (match.ok || match.type === 'opaque')) return true;
+            }
+            return false;
+          };
+
+          // Prune legacy unused 1.33 MiB snapshot entry if present
+          if (cacheNames.includes(cacheName)) {
+            const legacyCache = await caches.open(cacheName);
+            if (typeof legacyCache.delete === 'function') {
+              await legacyCache.delete('/__offline-core-calendar-2026.json');
+            }
+          }
+
           await Promise.all(
             urlsToCache.map(async (url) => {
+              if (await hasWorkboxEntry(url)) {
+                if (cacheNames.includes(cacheName)) {
+                  const legacyCache = await caches.open(cacheName);
+                  if (typeof legacyCache.delete === 'function') {
+                    await legacyCache.delete(url);
+                  }
+                }
+                refreshedCount++;
+                return;
+              }
               try {
                 const res = await fetch(url, { cache: 'reload' });
                 if (res && res.ok) {
-                  await cache.put(url, res.clone());
+                  if (!fallbackCache) fallbackCache = await caches.open(cacheName);
+                  await fallbackCache.put(url, res.clone());
                   refreshedCount++;
                   return;
                 }
               } catch {
                 // Fall back to existing cached copy when offline
               }
-              const existing = (await cache.match(url)) || (await caches.match(url));
+              const existing = await caches.match(url, { ignoreSearch: true });
               if (existing) {
                 refreshedCount++;
               }
             })
           );
+          if (cacheNames.includes(cacheName) && typeof caches.delete === 'function') {
+            const maybeEmpty = await caches.open(cacheName);
+            if (typeof maybeEmpty.keys === 'function') {
+              const rem = await maybeEmpty.keys();
+              if (rem.length === 0) await caches.delete(cacheName);
+            }
+          }
           replyToMessagePort(event, {
             ok: refreshedCount > 0,
             refreshedCount,

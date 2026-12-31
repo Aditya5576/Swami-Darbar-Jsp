@@ -3,8 +3,10 @@ import { LATEST_RELEASE } from '../data/releaseNotes';
 import { DAY_NOTE_KEY_PREFIX, getDayNoteKey } from './dayNotesStorage';
 import {
   JAPA_COUNT_KEY,
+  JAPA_STATE_JOURNAL_KEY,
   MAX_JAPA_BEADS,
   TOTAL_MALAS_KEY,
+  resolveRecoveredJapaPair,
   type StorageWriteErrorType,
 } from './japaStorage';
 import {
@@ -353,32 +355,17 @@ interface JapaStorageRead {
 function readJapaFromStorage(storage: BackupStorageLike): JapaStorageRead {
   const rawCount = storage.getItem(JAPA_COUNT_KEY);
   const rawMalas = storage.getItem(TOTAL_MALAS_KEY);
-  const hasRawKeys = rawCount !== null || rawMalas !== null;
-
-  const parseIntStrict = (
-    raw: string | null,
-    maxExcl?: number
-  ): { value: number; malformed: boolean } => {
-    if (raw === null) return { value: 0, malformed: false };
-    const trimmed = raw.trim();
-    if (!/^\d+$/.test(trimmed)) return { value: 0, malformed: true };
-    const n = Number.parseInt(trimmed, 10);
-    if (!Number.isSafeInteger(n) || n < 0) return { value: 0, malformed: true };
-    if (typeof maxExcl === 'number' && n >= maxExcl) return { value: 0, malformed: true };
-    return { value: n, malformed: false };
-  };
-
-  const parsedCount = parseIntStrict(rawCount, MAX_JAPA_BEADS);
-  const parsedMalas = parseIntStrict(rawMalas);
+  const rawJournal = storage.getItem(JAPA_STATE_JOURNAL_KEY);
+  const resolved = resolveRecoveredJapaPair(rawCount, rawMalas, rawJournal);
 
   return {
-    currentCount: parsedCount.value,
-    totalMalas: parsedMalas.value,
+    currentCount: resolved.japaCount,
+    totalMalas: resolved.totalMalas,
     rawCount,
     rawMalas,
-    hasRawKeys,
-    rawCountMalformed: parsedCount.malformed,
-    rawMalasMalformed: parsedMalas.malformed,
+    hasRawKeys: resolved.hasRawKeys,
+    rawCountMalformed: resolved.countMalformed,
+    rawMalasMalformed: resolved.malasMalformed,
   };
 }
 
@@ -1161,6 +1148,7 @@ function buildAffectedStorageFingerprint(
   if (payloadData.japa) {
     snapshot.push([JAPA_COUNT_KEY, store.getItem(JAPA_COUNT_KEY)]);
     snapshot.push([TOTAL_MALAS_KEY, store.getItem(TOTAL_MALAS_KEY)]);
+    snapshot.push([JAPA_STATE_JOURNAL_KEY, store.getItem(JAPA_STATE_JOURNAL_KEY)]);
   }
   if (payloadData.saramrut) {
     snapshot.push([
@@ -1209,6 +1197,7 @@ function buildAllAllowlistedStorageFingerprint(store: BackupStorageLike): string
   const entries: Array<[string, string | null]> = [
     [JAPA_COUNT_KEY, store.getItem(JAPA_COUNT_KEY)],
     [TOTAL_MALAS_KEY, store.getItem(TOTAL_MALAS_KEY)],
+    [JAPA_STATE_JOURNAL_KEY, store.getItem(JAPA_STATE_JOURNAL_KEY)],
     [SARAMRUT_STORAGE_KEYS.parayanMode, store.getItem(SARAMRUT_STORAGE_KEYS.parayanMode)],
     [SARAMRUT_STORAGE_KEYS.completed, store.getItem(SARAMRUT_STORAGE_KEYS.completed)],
     [SARAMRUT_STORAGE_KEYS.bookmark, store.getItem(SARAMRUT_STORAGE_KEYS.bookmark)],
@@ -1240,6 +1229,7 @@ function buildAllAllowlistedStorageFingerprint(store: BackupStorageLike): string
 
 interface PlannedMutationResult {
   plannedWrites: Map<string, string>;
+  plannedRemovals: string[];
   preRestoreRaw: Map<string, string | null>;
   addedNotesCount: number;
   overwrittenCount: number;
@@ -1252,23 +1242,27 @@ function planRestoreMutations(
   store: BackupStorageLike
 ): PlannedMutationResult {
   const plannedWrites = new Map<string, string>();
+  const plannedRemovals: string[] = [];
   const preRestoreRaw = new Map<string, string | null>();
   let addedNotesCount = 0;
   let overwrittenCount = 0;
   let preservedCount = 0;
 
   const existingJapa = readJapaFromStorage(store);
+  const existingJournalRaw = store.getItem(JAPA_STATE_JOURNAL_KEY);
   const existingSar = readSaramrutFromStorage(store);
   const existingStotra = readStotraFromStorage(store);
   const existingStotraRaw = store.getItem(STOTRA_READER_PREFS_KEY);
 
-  // 1. Japa (preserves explicitly saved 0 counts and malformed raw entries under 'preserve')
+  // 1. Japa (preserves explicitly saved 0 counts and malformed raw entries under 'preserve';
+  //    clears any stale/pending recovery journal AFTER writing restored keys so reload never overrides restore)
   if (validData.japa) {
     const isDifferent =
       existingJapa.rawCountMalformed ||
       existingJapa.rawMalasMalformed ||
       existingJapa.currentCount !== validData.japa.currentCount ||
-      existingJapa.totalMalas !== validData.japa.totalMalas;
+      existingJapa.totalMalas !== validData.japa.totalMalas ||
+      (strategy === 'replace' && existingJournalRaw !== null);
 
     if (!existingJapa.hasRawKeys || strategy === 'replace') {
       const nextCountStr = String(validData.japa.currentCount);
@@ -1278,6 +1272,9 @@ function planRestoreMutations(
       }
       if (existingJapa.rawMalas !== nextMalasStr) {
         plannedWrites.set(TOTAL_MALAS_KEY, nextMalasStr);
+      }
+      if (existingJournalRaw !== null) {
+        plannedRemovals.push(JAPA_STATE_JOURNAL_KEY);
       }
       if (existingJapa.hasRawKeys && isDifferent) {
         overwrittenCount++;
@@ -1509,9 +1506,15 @@ function planRestoreMutations(
   for (const key of plannedWrites.keys()) {
     preRestoreRaw.set(key, store.getItem(key));
   }
+  for (const key of plannedRemovals) {
+    if (!preRestoreRaw.has(key)) {
+      preRestoreRaw.set(key, store.getItem(key));
+    }
+  }
 
   return {
     plannedWrites,
+    plannedRemovals,
     preRestoreRaw,
     addedNotesCount,
     overwrittenCount,
@@ -1546,7 +1549,9 @@ export function preparePreRestoreRecoverySnapshot(
 
     const preservePlan = planRestoreMutations(payload.data, 'preserve', store);
     const replacePlan = planRestoreMutations(payload.data, 'replace', store);
-    if (preservePlan.plannedWrites.size === 0 && replacePlan.plannedWrites.size === 0) {
+    const preserveMutationCount = preservePlan.plannedWrites.size + preservePlan.plannedRemovals.length;
+    const replaceMutationCount = replacePlan.plannedWrites.size + replacePlan.plannedRemovals.length;
+    if (preserveMutationCount === 0 && replaceMutationCount === 0) {
       return {
         ok: true,
         required: false,
@@ -1636,20 +1641,28 @@ export function inspectBackupConflicts(
     const hasExistingRecords = hasAnyExistingAllowlistedKeys(store);
     const recoveryFingerprint = buildAllAllowlistedStorageFingerprint(store);
     const conflictFingerprint = buildAffectedStorageFingerprint(payload.data, store);
-    const preserveWritesCount = hasExistingRecords
-      ? planRestoreMutations(payload.data, 'preserve', store).plannedWrites.size
+    const existingJournalRaw = store.getItem(JAPA_STATE_JOURNAL_KEY);
+    const preservePlan = hasExistingRecords
+      ? planRestoreMutations(payload.data, 'preserve', store)
+      : null;
+    const replacePlan = hasExistingRecords
+      ? planRestoreMutations(payload.data, 'replace', store)
+      : null;
+    const preserveWritesCount = preservePlan
+      ? preservePlan.plannedWrites.size + preservePlan.plannedRemovals.length
       : 0;
-    const replaceWritesCount = hasExistingRecords
-      ? planRestoreMutations(payload.data, 'replace', store).plannedWrites.size
+    const replaceWritesCount = replacePlan
+      ? replacePlan.plannedWrites.size + replacePlan.plannedRemovals.length
       : 0;
 
     const japaConflict = Boolean(
       payload.data.japa &&
-        existingJapa.hasRawKeys &&
-        (existingJapa.rawCountMalformed ||
-          existingJapa.rawMalasMalformed ||
-          existingJapa.currentCount !== payload.data.japa.currentCount ||
-          existingJapa.totalMalas !== payload.data.japa.totalMalas)
+        (existingJournalRaw !== null ||
+          (existingJapa.hasRawKeys &&
+            (existingJapa.rawCountMalformed ||
+              existingJapa.rawMalasMalformed ||
+              existingJapa.currentCount !== payload.data.japa.currentCount ||
+              existingJapa.totalMalas !== payload.data.japa.totalMalas)))
     );
 
     let saramrutConflict = false;
@@ -1952,6 +1965,7 @@ export function restorePersonalBackup(
 
   // 4. Plan mutations without touching storage
   let plannedWrites: Map<string, string>;
+  let plannedRemovals: string[];
   let preRestoreRaw: Map<string, string | null>;
   let addedNotesCount = 0;
   let overwrittenCount = 0;
@@ -1960,6 +1974,7 @@ export function restorePersonalBackup(
   try {
     const plan = planRestoreMutations(recheck.payload.data, strategy, store);
     plannedWrites = plan.plannedWrites;
+    plannedRemovals = plan.plannedRemovals;
     preRestoreRaw = plan.preRestoreRaw;
     addedNotesCount = plan.addedNotesCount;
     overwrittenCount = plan.overwrittenCount;
@@ -1974,8 +1989,9 @@ export function restorePersonalBackup(
     };
   }
 
-  // 5. Mandatory recovery backup confirmation gate whenever existing records exist & writes will occur
-  const requiresRecoveryBackup = existingHasRecords && plannedWrites.size > 0;
+  // 5. Mandatory recovery backup confirmation gate whenever existing records exist & writes/removals will occur
+  const totalPlannedMutations = plannedWrites.size + plannedRemovals.length;
+  const requiresRecoveryBackup = existingHasRecords && totalPlannedMutations > 0;
   if (requiresRecoveryBackup && options.recoveryConfirmed !== true) {
     return {
       ok: false,
@@ -1987,16 +2003,26 @@ export function restorePersonalBackup(
     };
   }
 
-  const writtenKeys: string[] = [];
+  // 6. Apply writes FIRST, then clear obsolete internal recovery journals (e.g., swami_japa_state_journal_v1).
+  //    If any write OR journal removal throws, roll back EVERY mutated/removed key in reverse order.
+  const mutatedKeys: string[] = [];
+  let failedKey: string | undefined;
   try {
     for (const [key, value] of plannedWrites.entries()) {
+      failedKey = key;
       store.setItem(key, value);
-      writtenKeys.push(key);
+      mutatedKeys.push(key);
     }
+    for (const key of plannedRemovals) {
+      failedKey = key;
+      store.removeItem(key);
+      mutatedKeys.push(key);
+    }
+    failedKey = undefined;
   } catch (err) {
     const rollbackFailedKeys: string[] = [];
-    for (let i = writtenKeys.length - 1; i >= 0; i--) {
-      const k = writtenKeys[i];
+    for (let i = mutatedKeys.length - 1; i >= 0; i--) {
+      const k = mutatedKeys[i];
       const orig = preRestoreRaw.get(k) ?? null;
       try {
         if (orig === null) {
@@ -2011,10 +2037,7 @@ export function restorePersonalBackup(
     return {
       ok: false,
       errorType: classifyStorageError(err),
-      failedKey:
-        writtenKeys.length < plannedWrites.size
-          ? Array.from(plannedWrites.keys())[writtenKeys.length]
-          : undefined,
+      failedKey,
       rolledBack: rollbackFailedKeys.length === 0,
       rollbackFailedKeys,
       preRestoreJson,

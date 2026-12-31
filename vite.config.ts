@@ -21,6 +21,7 @@ export default defineConfig(({ command, mode }) => {
         includeManifestIcons: false,
         manifest: {
           id: '/',
+          lang: 'mr',
           name: 'श्री स्वामी समर्थ सेवा केंद्र, जयसिंगपूर',
           short_name: 'स्वामी समर्थ',
           description: 'श्री स्वामी समर्थ सेवा केंद्र, जयसिंगपूर (जि. कोल्हापूर) • दिनदर्शिका, पंचांग, नित्यसेवा व सण उत्सव.',
@@ -188,6 +189,9 @@ export default defineConfig(({ command, mode }) => {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: ['tesseract.js'],
     },
     server: {
       hmr: false,

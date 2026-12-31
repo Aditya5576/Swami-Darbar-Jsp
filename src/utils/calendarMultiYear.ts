@@ -1,22 +1,29 @@
 import type { DayData, MonthMeta, FestivalEvent } from '../types/calendar';
 import { generate2026DaysForMonth, MONTHS_META as MONTHS_META_2026, MARATHI_DAYS, MARATHI_DAYS_SHORT } from '../data/calendar2026Data';
+import { generate2027DaysForMonth, MONTHS_META_2027 } from '../data/calendar2027Data';
 
-export const SUPPORTED_YEARS = [2025, 2026, 2027, 2028, 2029, 2030] as const;
+export const SUPPORTED_YEARS = [2026, 2027, 2028] as const;
 export type SupportedYear = typeof SUPPORTED_YEARS[number];
+export const MIN_SUPPORTED_YEAR: SupportedYear = 2026;
+export const MAX_SUPPORTED_YEAR: SupportedYear = 2028;
 
-// Shaka Samvat info per Gregorian year
-export const YEAR_METADATA: Record<number, {
+export function isSupportedYear(year: number): year is SupportedYear {
+  return Number.isInteger(year) && year >= MIN_SUPPORTED_YEAR && year <= MAX_SUPPORTED_YEAR;
+}
+
+export function clampSupportedYear(year: number): SupportedYear {
+  if (year < MIN_SUPPORTED_YEAR) return MIN_SUPPORTED_YEAR;
+  if (year > MAX_SUPPORTED_YEAR) return MAX_SUPPORTED_YEAR;
+  return year as SupportedYear;
+}
+
+// Shaka Samvat info per supported Gregorian year (2026–2028)
+export const YEAR_METADATA: Record<SupportedYear, {
   shakeYear: string;
   samvatsarMr: string;
   samvatsarEn: string;
   headerQuote: string;
 }> = {
-  2025: {
-    shakeYear: 'शक १९४६ - १९४७',
-    samvatsarMr: 'क्रोधी - विश्वावसू नाम संवत्सर',
-    samvatsarEn: 'Krodhi - Vishvavasu Samvatsar',
-    headerQuote: 'भिऊ नकोस मी तुझ्या पाठीशी आहे - अखंड स्वामी नामस्मरण.',
-  },
   2026: {
     shakeYear: 'शक १९४७ - १९४८',
     samvatsarMr: 'विश्वावसू - पराभव नाम संवत्सर',
@@ -34,18 +41,6 @@ export const YEAR_METADATA: Record<number, {
     samvatsarMr: 'प्लवंग - कीलक नाम संवत्सर',
     samvatsarEn: 'Plavanga - Kilaka Samvatsar',
     headerQuote: 'सत्य, धर्म आणि भक्तीने स्वामींचे अधिष्ठान घराघरांत निरंतर राहो.',
-  },
-  2029: {
-    shakeYear: 'शक १९५० - १९५१',
-    samvatsarMr: 'कीलक - सौम्य नाम संवत्सर',
-    samvatsarEn: 'Kilaka - Saumya Samvatsar',
-    headerQuote: 'कलिकालतारक महामंत्र: श्री स्वामी समर्थ जय जय स्वामी समर्थ.',
-  },
-  2030: {
-    shakeYear: 'शक १९५१ - १९५२',
-    samvatsarMr: 'सौम्य - साधारण नाम संवत्सर',
-    samvatsarEn: 'Saumya - Sadharana Samvatsar',
-    headerQuote: 'अनंत कोटी ब्रह्मांड नायक राजाधिराज योगीराज श्री स्वामी समर्थ महाराज की जय!',
   },
 };
 
@@ -95,17 +90,22 @@ export function getDaysInMonth(year: number, monthNumber: number): number {
 }
 
 /**
- * Returns month metadata for any year 2025-2030
+ * Returns month metadata for supported years 2026–2028
  */
 export function getMultiYearMonthMeta(year: number, monthNumber: number): MonthMeta {
-  if (year === 2026) {
+  const safeYear = clampSupportedYear(year);
+  if (safeYear === 2026) {
     const meta2026 = MONTHS_META_2026.find(m => m.monthNumber === monthNumber);
     if (meta2026) return { ...meta2026, isEstimated: false };
   }
+  if (safeYear === 2027) {
+    const meta2027 = MONTHS_META_2027.find(m => m.monthNumber === monthNumber);
+    if (meta2027) return { ...meta2027, isEstimated: false };
+  }
 
-  const totalDays = getDaysInMonth(year, monthNumber);
-  const startDayOfWeek = new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay();
-  const yearInfo = YEAR_METADATA[year] || YEAR_METADATA[2026];
+  const totalDays = getDaysInMonth(safeYear, monthNumber);
+  const startDayOfWeek = new Date(Date.UTC(safeYear, monthNumber - 1, 1)).getUTCDay();
+  const yearInfo = YEAR_METADATA[safeYear];
 
   const marathiMonthNames = [
     'जानेवारी', 'फेब्रुवारी', 'मार्च', 'एप्रिल', 'मे', 'जून',
@@ -124,8 +124,8 @@ export function getMultiYearMonthMeta(year: number, monthNumber: number): MonthM
   return {
     monthIndex: monthNumber - 1,
     monthNumber,
-    marathiName: `${marathiMonthNames[monthNumber - 1]} ${year}`,
-    englishName: `${englishMonthNames[monthNumber - 1]} ${year}`,
+    marathiName: `${marathiMonthNames[monthNumber - 1]} ${safeYear}`,
+    englishName: `${englishMonthNames[monthNumber - 1]} ${safeYear}`,
     marathiSeason: `${seasons[monthNumber - 1]} ऋतू`,
     marathiYear: yearInfo.shakeYear,
     samvatsar: yearInfo.samvatsarMr,
@@ -137,16 +137,17 @@ export function getMultiYearMonthMeta(year: number, monthNumber: number): MonthM
 }
 
 /**
- * Generates or retrieves days for any year from 2025 to 2030
+ * Generates or retrieves days for supported years 2026–2028
  */
 export function getMultiYearMonthDays(year: number, monthNumber: number): DayData[] {
-  const cacheKey = `${year}-${monthNumber}`;
+  const safeYear = clampSupportedYear(year);
+  const cacheKey = `${safeYear}-${monthNumber}`;
   if (multiYearCache.has(cacheKey)) {
     return multiYearCache.get(cacheKey)!;
   }
 
   // Use curated Jaysingpur Panchang data for 2026
-  if (year === 2026) {
+  if (safeYear === 2026) {
     const days2026 = generate2026DaysForMonth(monthNumber).map(d => ({
       ...d,
       isEstimated: false,
@@ -155,42 +156,41 @@ export function getMultiYearMonthDays(year: number, monthNumber: number): DayDat
     return days2026;
   }
 
-  // Compute accurate lunisolar days for other years
-  const totalDays = getDaysInMonth(year, monthNumber);
-  const yearMeta = YEAR_METADATA[year] || YEAR_METADATA[2026];
+  // Use curated official Darbar Calendar 2027 data
+  if (safeYear === 2027) {
+    const days2027 = generate2027DaysForMonth(monthNumber);
+    multiYearCache.set(cacheKey, days2027);
+    return days2027;
+  }
+
+  // Offline synodic lunar estimation for 2028 (explicitly flagged as estimated until printed 2028 Darbar calendar)
+  const totalDays = getDaysInMonth(safeYear, monthNumber);
+  const yearMeta = YEAR_METADATA[safeYear];
   const days: DayData[] = [];
-
-  // Base epoch offset for moon phase estimation (New moon reference: Jan 11, 2024 / Jan 29, 2025)
-  // Synodic lunar month = 29.530588 days
-  const LUNAR_CYCLE = 29.530588;
-
-  const refDate = Date.UTC(2025, 0, 29);
+  const REF_NEW_MOON_MS = Date.UTC(2026, 0, 18, 19, 52, 0);
+  const SYNODIC_MONTH = 29.530588853;
+  const SIDEREAL_MONTH = 27.321661;
 
   for (let d = 1; d <= totalDays; d++) {
-    const currentMs = Date.UTC(year, monthNumber - 1, d);
+    const currentMs = Date.UTC(safeYear, monthNumber - 1, d);
     const dayOfWeek = new Date(currentMs).getUTCDay();
-    const dateStr = `${year}-${String(monthNumber).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const dateStr = `${safeYear}-${String(monthNumber).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
-    // Astronomical synodic day calculation
-    // Reference date: Jan 29, 2025 (New Moon / Magha Amavasya)
-    const diffDays = (currentMs - refDate) / (1000 * 60 * 60 * 24);
-    const lunarPhase = ((diffDays % LUNAR_CYCLE) + LUNAR_CYCLE) % LUNAR_CYCLE;
-
-    // Tithi index: 0 to 14 is Shukla Paksha, 15 to 29 is Krishna Paksha
-    const tithiIndex = Math.floor((lunarPhase / LUNAR_CYCLE) * 30);
-    const isShukla = tithiIndex < 15;
-    const paksha = isShukla ? 'शुक्ल' : 'कृष्ण';
-    const pakshaDay = isShukla ? tithiIndex : tithiIndex - 15;
+    const daysSinceRef = (currentMs - REF_NEW_MOON_MS) / 86_400_000;
+    const lunationPos = ((daysSinceRef % SYNODIC_MONTH) + SYNODIC_MONTH) % SYNODIC_MONTH;
+    const tithiIdx = Math.floor((lunationPos / SYNODIC_MONTH) * 30) % 30;
+    const isShukla = tithiIdx < 15;
+    const pakshaDay = tithiIdx % 15;
+    const paksha: 'शुक्ल' | 'कृष्ण' = isShukla ? 'शुक्ल' : 'कृष्ण';
     const tithiName = isShukla ? TITHIS_SHUKLA[pakshaDay] : TITHIS_KRISHNA[pakshaDay];
 
-    // Hindu month (roughly shifts every ~29.5 days after Chaitra)
-    // Spring equinox / Gudi Padwa is around March/April
-    let hinduMonthIdx = Math.floor(((monthNumber - 3 + 12) % 12));
-    const marathiMonth = MARATHI_MONTHS[hinduMonthIdx];
+    const siderealPos = ((daysSinceRef % SIDEREAL_MONTH) + SIDEREAL_MONTH) % SIDEREAL_MONTH;
+    const nakIdx = Math.floor((siderealPos / SIDEREAL_MONTH) * 27) % 27;
+    const nakshatra = NAKSHATRAS[nakIdx];
 
-    // Nakshatra (approx 27 nakshatras cycle every 27.32 days)
-    const nakshatraIdx = Math.floor(((diffDays * 1.05) % 27 + 27) % 27);
-    const nakshatra = NAKSHATRAS[nakshatraIdx];
+    const marathiMonth = MARATHI_MONTHS[(monthNumber - 3 + 12) % 12];
+    const baseMonthMr = marathiMonth;
+    const shakeYear = yearMeta.shakeYear;
 
     const isPournima = isShukla && pakshaDay === 14;
     const isAmavasya = !isShukla && pakshaDay === 14;
@@ -198,16 +198,12 @@ export function getMultiYearMonthDays(year: number, monthNumber: number): DayDat
     const isSankashti = !isShukla && pakshaDay === 3; // Krishna Chaturthi
     const isGuruPushya = dayOfWeek === 4 && nakshatra === 'पुष्य';
 
-    // Swami Samarth special days
-    // Prakat Din: Chaitra Shukla Dwitiya (around late March / early April)
-    // Punyatithi: Chaitra Krishna Trayodashi
-    // Guru Pournima: Ashadha Pournima (July)
-    // Datta Jayanti: Margashirsha Pournima (December)
+    // Swami Samarth special days (estimated)
     let isSwamiSpecial = false;
-    if (marathiMonth === 'चैत्र' && isShukla && pakshaDay === 1) isSwamiSpecial = true;
-    if (marathiMonth === 'चैत्र' && !isShukla && pakshaDay === 12) isSwamiSpecial = true;
-    if (marathiMonth === 'आषाढ' && isPournima) isSwamiSpecial = true;
-    if (marathiMonth === 'मार्गशीर्ष' && isPournima) isSwamiSpecial = true;
+    if (baseMonthMr === 'चैत्र' && isShukla && pakshaDay === 1) isSwamiSpecial = true;
+    if (baseMonthMr === 'चैत्र' && !isShukla && pakshaDay === 12) isSwamiSpecial = true;
+    if (baseMonthMr === 'आषाढ' && isPournima) isSwamiSpecial = true;
+    if (baseMonthMr === 'मार्गशीर्ष' && isPournima) isSwamiSpecial = true;
 
     const festivals: FestivalEvent[] = [];
 
@@ -267,18 +263,15 @@ export function getMultiYearMonthDays(year: number, monthNumber: number): DayDat
       });
     }
 
-    let moonriseTime: string | undefined = undefined;
+    const moonriseTime: string | undefined = undefined;
     if (isSankashti) {
-      const moonHour = 20 + Math.floor(((d * 3) % 3));
-      const moonMin = String(15 + ((d * 7) % 45)).padStart(2, '0');
-      moonriseTime = `रात्री ०${moonHour % 12}:${moonMin}`;
       festivals.push({
         id: `sankashti-${dateStr}`,
         title: 'संकष्टी चतुर्थी उपवास (चंद्रोदय वेळ)',
         titleEn: 'Sankashti Chaturthi Fast (Moonrise)',
         category: 'sankashti',
         isMajor: true,
-        moonriseTime,
+        ...(moonriseTime ? { moonriseTime } : {}),
         description: `संकटनाशन गणेश चतुर्थी व्रत. चंद्रोदयानंतर चंद्राला अर्घ्य देऊन उपवास सोडावा.`,
         sevaSuggestion: 'गणपती अथर्वशीर्ष २१ आवर्तने, मोदक नैवेद्य व स्वामी नामजप.',
       });
@@ -369,12 +362,12 @@ export function getMultiYearMonthDays(year: number, monthNumber: number): DayDat
       marathiDayShort: MARATHI_DAYS_SHORT[dayOfWeek],
       month: monthNumber,
       marathiMonth,
-      shakeYear: yearMeta.shakeYear,
+      shakeYear,
       tithi: tithiName,
       paksha: paksha as any,
       nakshatra,
-      sunrise: `सकाळी ०६:${String(10 + (monthNumber % 15)).padStart(2, '0').replace(/[0-9]/g, ch => '०१२३४५६७८९'[Number(ch)])}`,
-      sunset: `सायं ०६:${String(20 + (monthNumber % 25)).padStart(2, '0').replace(/[0-9]/g, ch => '०१२३४५६७८९'[Number(ch)])}`,
+      sunrise: 'सकाळी ०६:३०',
+      sunset: 'सायं ०६:३०',
       isToday: false,
       isSankashti,
       isEkadashi,
@@ -387,6 +380,11 @@ export function getMultiYearMonthDays(year: number, monthNumber: number): DayDat
       festivals,
       swamiGuidance: guidance,
       isEstimated: true,
+      panchangProvenance: {
+        tithiNakshatra: 'estimated',
+        solarTimings: 'estimated',
+        moonrise: 'unavailable',
+      },
     });
   }
 

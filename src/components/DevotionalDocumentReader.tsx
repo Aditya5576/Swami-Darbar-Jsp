@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useOutsideDismiss } from '../hooks/useOutsideDismiss';
 import { templeSound } from '../utils/audioChime';
 import { toMarathiDigits } from '../data/saramrut';
 import type { DevotionalDocumentItem } from '../data/darbarAartiData';
@@ -121,9 +123,13 @@ interface DevotionalDocumentReaderProps {
   sectionLabelMr: string;
   sectionLabelEn: string;
   initialDocId?: string;
+  initialSectionIndex?: number;
   enableSearch?: boolean;
   searchPlaceholderMr?: string;
   searchPlaceholderEn?: string;
+  onBack?: () => void;
+  backLabelMr?: string;
+  backLabelEn?: string;
 }
 
 export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> = ({
@@ -131,14 +137,20 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
   sectionLabelMr,
   sectionLabelEn,
   initialDocId,
+  initialSectionIndex,
   enableSearch = false,
   searchPlaceholderMr = 'मंत्र शोधा (उदा. गायत्री, महामृत्युंजय, धन्वंतरी)',
   searchPlaceholderEn = 'Search mantras (e.g. Gayatri, महामृत्युंजय, धन्वंतरी)',
+  onBack,
+  backLabelMr = 'सेवा',
+  backLabelEn = 'Seva',
 }) => {
   const { language } = useLanguage();
-  const [selectedId, setSelectedId] = useState<string>(
-    () => initialDocId || documents[0]?.id || ''
-  );
+  const resolvedInitialId =
+    initialDocId && documents.some(doc => doc.id === initialDocId)
+      ? initialDocId
+      : documents[0]?.id || '';
+  const [selectedId, setSelectedId] = useState<string>(resolvedInitialId);
   const [readerPrefs, setReaderPrefs] = useState<StotraReaderPrefs>(() =>
     loadStotraReaderPrefs()
   );
@@ -148,10 +160,27 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
   const [pendingScrollTarget, setPendingScrollTarget] = useState<{
     docId: string;
     sectionIdx: number;
-  } | null>(null);
+  } | null>(() => {
+    if (
+      resolvedInitialId &&
+      typeof initialSectionIndex === 'number' &&
+      Number.isInteger(initialSectionIndex) &&
+      initialSectionIndex >= 0
+    ) {
+      return { docId: resolvedInitialId, sectionIdx: initialSectionIndex };
+    }
+    return null;
+  });
   const [bellRinging, setBellRinging] = useState(false);
   const bellTimeoutRef = useRef<number | null>(null);
   const readerTopRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const closeTransientPanels = useCallback(() => {
+    setShowIndexPanel(false);
+    setShowAppearancePanel(false);
+  }, []);
+  const controlsRefs = useMemo(() => [controlsRef], []);
+  useOutsideDismiss(showIndexPanel || showAppearancePanel, controlsRefs, closeTransientPanels);
 
   useEffect(() => {
     saveStotraReaderPrefs(readerPrefs);
@@ -403,14 +432,28 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
       <article
         className={`rounded-2xl sm:rounded-3xl border shadow-[0_6px_28px_-16px_rgba(120,53,15,0.28)] overflow-x-clip transition-colors duration-200 ${theme.surface}`}
       >
-        {/* Sticky Reader Toolbar */}
+        {/* Sticky Reader Controls (Toolbar + Transient Index/Appearance Popovers) */}
+        <div ref={controlsRef} className="sticky top-0 z-20">
         <div
-          className={`sticky top-0 z-20 rounded-t-2xl sm:rounded-t-3xl border-b px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 ${theme.topBar}`}
+          className={`rounded-t-2xl sm:rounded-t-3xl border-b px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-1.5 sm:gap-2 min-h-[48px] ${theme.topBar}`}
         >
-          <p className={`text-xs sm:text-sm font-black min-w-0 leading-snug line-clamp-1 ${theme.heading}`}>
-            {language === 'mr' ? activeDoc.titleMr : activeDoc.titleEn}
-          </p>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label={language === 'mr' ? `${backLabelMr} मध्ये परत जा` : `Back to ${backLabelEn}`}
+                className={`min-h-[44px] px-2 sm:px-2.5 rounded-xl inline-flex items-center gap-1 text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${theme.btnNeutral}`}
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden xs:inline">{language === 'mr' ? backLabelMr : backLabelEn}</span>
+              </button>
+            )}
+            <p className={`text-xs sm:text-sm font-black min-w-0 leading-snug line-clamp-1 ${theme.heading}`}>
+              {language === 'mr' ? activeDoc.titleMr : activeDoc.titleEn}
+            </p>
+          </div>
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {hasQuickIndex && (
               <button
                 type="button"
@@ -550,6 +593,7 @@ export const DevotionalDocumentReader: React.FC<DevotionalDocumentReaderProps> =
             </div>
           </div>
         )}
+        </div>
 
         {/* Calm, Generous Devotional Reading Surface */}
         <div className="px-4 sm:px-8 py-6 sm:py-8 max-w-[65ch] mx-auto space-y-6">

@@ -480,15 +480,15 @@ export const OfflineVaultModal: React.FC<OfflineVaultModalProps> = ({ isOpen, on
                   <p>
                     {calendarPrecacheReport.status === 'ready'
                       ? language === 'mr'
-                        ? `मुख्य दिनदर्शिका प्री-कॅश पूर्ण! (${toMarathiDigits(calendarPrecacheReport.calendarDaysCached)} दिवस · ${toMarathiDigits(calendarPrecacheReport.dattaSaptahDaysCached)} दत्त सप्ताह दिन · ${toMarathiDigits(calendarPrecacheReport.refreshedAssetsCount)}/${toMarathiDigits(calendarPrecacheReport.totalAssetsCount)} मुख्य फाईल्स)`
-                        : `Core calendar pre-cached! (${calendarPrecacheReport.calendarDaysCached} days · ${calendarPrecacheReport.dattaSaptahDaysCached} Datta Saptah days · ${calendarPrecacheReport.refreshedAssetsCount}/${calendarPrecacheReport.totalAssetsCount} core assets)`
+                        ? `मुख्य दिनदर्शिका ऑफलाईन तपासणी पूर्ण! (२०२६–२०२८ · ${toMarathiDigits(calendarPrecacheReport.calendarDaysCached)} दिवस · ${toMarathiDigits(calendarPrecacheReport.dattaSaptahDaysCached)} दत्त सप्ताह दिन · ${toMarathiDigits(calendarPrecacheReport.refreshedAssetsCount)}/${toMarathiDigits(calendarPrecacheReport.totalAssetsCount)} मुख्य फाईल्स उपलब्ध)`
+                        : `Core calendar verified offline! (2026–2028 · ${calendarPrecacheReport.calendarDaysCached} days · ${calendarPrecacheReport.dattaSaptahDaysCached} Datta Saptah days · ${calendarPrecacheReport.refreshedAssetsCount}/${calendarPrecacheReport.totalAssetsCount} core assets ready)`
                       : calendarPrecacheReport.status === 'partial'
                       ? language === 'mr'
-                        ? `कॅलेंडर डेटा जतन झाला (${toMarathiDigits(calendarPrecacheReport.calendarDaysCached)} दिवस), ${toMarathiDigits(calendarPrecacheReport.refreshedAssetsCount)}/${toMarathiDigits(calendarPrecacheReport.totalAssetsCount)} फाईल्स रिफ्रेश.`
-                        : `Calendar snapshot saved (${calendarPrecacheReport.calendarDaysCached} days), ${calendarPrecacheReport.refreshedAssetsCount}/${calendarPrecacheReport.totalAssetsCount} assets refreshed.`
+                        ? `अंशतः उपलब्ध (२०२६–२०२८: ${toMarathiDigits(calendarPrecacheReport.calendarDaysCached)} दिवस · ${toMarathiDigits(calendarPrecacheReport.refreshedAssetsCount)}/${toMarathiDigits(calendarPrecacheReport.totalAssetsCount)} फाईल्स उपलब्ध; ${toMarathiDigits(calendarPrecacheReport.missingUrls.length)} अपूर्ण).`
+                        : `Partially ready offline (2026–2028: ${calendarPrecacheReport.calendarDaysCached} days · ${calendarPrecacheReport.refreshedAssetsCount}/${calendarPrecacheReport.totalAssetsCount} assets ready; ${calendarPrecacheReport.missingUrls.length} missing).`
                       : language === 'mr'
-                      ? 'प्री-कॅश रिफ्रेश पूर्ण होऊ शकले नाही (Cache Storage उपलब्ध नाही).'
-                      : 'Pre-cache refresh failed (Cache Storage unavailable).'}
+                      ? 'ऑफलाईन तपासणी पूर्ण होऊ शकली नाही (Cache Storage उपलब्ध नाही).'
+                      : 'Offline verification failed (Cache Storage unavailable).'}
                   </p>
                 </div>
               </div>

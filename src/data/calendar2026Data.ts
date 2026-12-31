@@ -37,7 +37,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'March 2026',
     marathiSeason: 'वसंत ऋतू',
     marathiYear: 'शक १९४७ - १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर प्रारंभ (फाल्गुन - चैत्र)',
+    samvatsar: 'पराभव नाम संवत्सर प्रारंभ (फाल्गुन - चैत्र)',
     totalDays: 31,
     startDayOfWeek: 0, // 2026-03-01 is Sunday
     headerQuote: 'चैत्र शुद्ध द्वितीया: श्री स्वामी समर्थ महाराज प्रगट दिन महामहोत्सव!'
@@ -49,7 +49,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'April 2026',
     marathiSeason: 'वसंत ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (चैत्र - वैशाख)',
+    samvatsar: 'पराभव नाम संवत्सर (चैत्र - वैशाख)',
     totalDays: 30,
     startDayOfWeek: 3, // 2026-04-01 is Wednesday
     headerQuote: 'श्री स्वामी समर्थ पुण्यतिथी सप्ताह व १४८ वी पुण्यतिथी महासमाधी दिन.'
@@ -61,7 +61,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'May 2026',
     marathiSeason: 'ग्रीष्म ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (वैशाख - ज्येष्ठ)',
+    samvatsar: 'पराभव नाम संवत्सर (वैशाख - ज्येष्ठ)',
     totalDays: 31,
     startDayOfWeek: 5, // 2026-05-01 is Friday
     headerQuote: 'अग्निहोत्र व नित्यसेवेने घरात सुख, समृद्धी आणि आरोग्याची वृद्धी होते.'
@@ -73,7 +73,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'June 2026',
     marathiSeason: 'ग्रीष्म - वर्षा ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (ज्येष्ठ - आषाढ)',
+    samvatsar: 'पराभव नाम संवत्सर (ज्येष्ठ - आषाढ)',
     totalDays: 30,
     startDayOfWeek: 1, // 2026-06-01 is Monday
     headerQuote: 'आषाढी एकादशी महासोहळा - विठ्ठल रुपी स्वामी समर्थांचे नित्य ध्यान.'
@@ -85,7 +85,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'July 2026',
     marathiSeason: 'वर्षा ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (आषाढ - श्रावण)',
+    samvatsar: 'पराभव नाम संवत्सर (आषाढ - श्रावण)',
     totalDays: 31,
     startDayOfWeek: 3, // 2026-07-01 is Wednesday
     headerQuote: 'श्री गुरुपौर्णिमा उत्सव - सदगुरू कृपेने सर्व संकट हरण होतात.'
@@ -97,7 +97,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'August 2026',
     marathiSeason: 'वर्षा ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (श्रावण - भाद्रपद)',
+    samvatsar: 'पराभव नाम संवत्सर (श्रावण - भाद्रपद)',
     totalDays: 31,
     startDayOfWeek: 6, // 2026-08-01 is Saturday
     headerQuote: 'पवित्र श्रावण मास: नित्य जप, शिव-स्वामी उपासना व रक्षाबंधन सोहळा.'
@@ -109,7 +109,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'September 2026',
     marathiSeason: 'शरद ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (भाद्रपद - अश्विन)',
+    samvatsar: 'पराभव नाम संवत्सर (भाद्रपद - अश्विन)',
     totalDays: 30,
     startDayOfWeek: 2, // 2026-09-01 is Tuesday
     headerQuote: 'श्री गणेश चतुर्थी उत्सव: गणपती बाप्पा व स्वामी समर्थांचे मंगलमय शुभाशीर्वाद.'
@@ -121,7 +121,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'October 2026',
     marathiSeason: 'शरद ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (अश्विन - कार्तिक)',
+    samvatsar: 'पराभव नाम संवत्सर (अश्विन - कार्तिक)',
     totalDays: 31,
     startDayOfWeek: 4, // 2026-10-01 is Thursday
     headerQuote: 'शारदीय नवरात्र, दसरा व कोजागरी पौर्णिमा - कुलस्वामिनी व स्वामी उपासना.'
@@ -133,7 +133,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'November 2026',
     marathiSeason: 'हेमंत ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (कार्तिक - मार्गशीर्ष)',
+    samvatsar: 'पराभव नाम संवत्सर (कार्तिक - मार्गशीर्ष)',
     totalDays: 30,
     startDayOfWeek: 0, // 2026-11-01 is Sunday
     headerQuote: 'दीपावली लक्ष्मीपूजन, पाडवा, कार्तिकी एकादशी व त्रिपुरारी पौर्णिमा - दीपदान व श्री स्वामी नामस्मरण.'
@@ -145,7 +145,7 @@ export const MONTHS_META: MonthMeta[] = [
     englishName: 'December 2026',
     marathiSeason: 'हेमंत ऋतू',
     marathiYear: 'शक १९४८',
-    samvatsar: 'क्रोधी नाम संवत्सर (मार्गशीर्ष - पौष)',
+    samvatsar: 'पराभव नाम संवत्सर (मार्गशीर्ष - पौष)',
     totalDays: 31,
     startDayOfWeek: 2, // 2026-12-01 is Tuesday
     headerQuote: 'मार्गशीर्ष दत्त जयंती उत्सव - अवधूत चिंतन श्री गुरुदेव दत्त!'
@@ -209,7 +209,7 @@ const MONTH_EVENTS_2026: Record<number, RawDayEntry[]> = {
     { dayOfMonth: 7, tithi: 'पंचमी', paksha: 'कृष्ण', nakshatra: 'स्वाती', festivals: [{ id: 'rang-panchami', title: 'रंगपंचमी', titleEn: 'Rang Panchami', category: 'festival', description: 'नैसर्गिक रंगांची उधळण व आनंदोत्सव.' }] },
     { dayOfMonth: 15, tithi: 'एकादशी', paksha: 'कृष्ण', nakshatra: 'श्रवण', isEkadashi: true, festivals: [{ id: 'eka-papmochini', title: 'पापमोचिनी एकादशी', titleEn: 'Papmochini Ekadashi', category: 'ekadashi', description: 'सर्व पापांचे क्षालन करणारी पापमोचिनी एकादशी.' }] },
     { dayOfMonth: 18, tithi: 'अमावास्या', paksha: 'कृष्ण', nakshatra: 'पूर्वाभाद्रपदा', isAmavasya: true, festivals: [{ id: 'falgun-amav', title: 'फाल्गुन दर्श अमावास्या', titleEn: 'Phalguna Amavasya', category: 'amavasya', description: 'शक १९४७ संवत्सर समाप्ती, पितृ तर्पण व स्वामी नमन.' }] },
-    { dayOfMonth: 19, tithi: 'प्रतिपदा', paksha: 'शुक्ल', nakshatra: 'रेवती', isHoliday: true, festivals: [{ id: 'gudi-padwa', title: 'गुढीपाडवा (हिंदू नववर्षारंभ शक १९४८ प्रारंभ)', titleEn: 'Gudi Padwa (New Year Shake 1948)', category: 'festival', isMajor: true, description: 'गुढी उभारून नववर्षाचे स्वागत. क्रोधी नाम संवत्सर प्रारंभ. साडेतीन मुहूर्तांपैकी एक!', sevaSuggestion: 'सकाळी गुढी उभारून स्वामी समर्थांची पंचोपचार पूजा व पुरणपोळी नैवेद्य दाखवावा.' }] },
+    { dayOfMonth: 19, tithi: 'प्रतिपदा', paksha: 'शुक्ल', nakshatra: 'रेवती', isHoliday: true, festivals: [{ id: 'gudi-padwa', title: 'गुढीपाडवा (हिंदू नववर्षारंभ शक १९४८ प्रारंभ)', titleEn: 'Gudi Padwa (New Year Shake 1948)', category: 'festival', isMajor: true, description: 'गुढी उभारून नववर्षाचे स्वागत. पराभव नाम संवत्सर प्रारंभ. साडेतीन मुहूर्तांपैकी एक!', sevaSuggestion: 'सकाळी गुढी उभारून स्वामी समर्थांची पंचोपचार पूजा व पुरणपोळी नैवेद्य दाखवावा.' }] },
     { dayOfMonth: 20, tithi: 'द्वितीया', paksha: 'शुक्ल', nakshatra: 'अश्विनी', isSwamiSpecial: true, isHoliday: true, festivals: [{ id: 'swami-prakat-din', title: 'श्री स्वामी समर्थ महाराज प्रगट दिन महामहोत्सव', titleEn: 'Shree Swami Samarth Prakat Din', category: 'swami', isMajor: true, description: 'कर्दळीवनातून चैत्र शुद्ध द्वितीयेस स्वामी महाराजांचे पावन प्रगटीकरण झाले! सेवा दरबारात भव्य जन्मोत्सव.', sevaSuggestion: 'तारक मंत्र २१ आवर्तने, १०८ माळ स्वामी नामजप व स्वामी चरणी पुरणपोळी नैवेद्य.' }] },
     { dayOfMonth: 27, tithi: 'नवमी', paksha: 'शुक्ल', nakshatra: 'पुनर्वसु', isHoliday: true, festivals: [{ id: 'ram-navami', title: 'श्रीराम नवमी (दुपारी १२ वा. जन्मोत्सव)', titleEn: 'Shri Ram Navami', category: 'festival', isMajor: true, description: 'मर्यादा पुरुषोत्तम प्रभू श्रीरामांचा जन्मोत्सव, पाळणा व महाआरती.' }] },
     { dayOfMonth: 29, tithi: 'एकादशी', paksha: 'शुक्ल', nakshatra: 'आश्लेषा', isEkadashi: true, festivals: [{ id: 'eka-kamada', title: 'कामदा एकादशी', titleEn: 'Kamada Ekadashi', category: 'ekadashi', description: 'सर्व मनोकामना पूर्ण करणारी कामदा एकादशी.' }] },
@@ -454,6 +454,9 @@ export function generate2026DaysForMonth(monthNumber: number): DayData[] {
       }
     }
 
+    const sunriseStr = 'सकाळी ०६:२८';
+    const sunsetStr = 'सायं ०६:२५';
+
     result.push({
       date: dateStr,
       dayOfMonth: day,
@@ -466,8 +469,8 @@ export function generate2026DaysForMonth(monthNumber: number): DayData[] {
       tithi: raw?.tithi || astroPanchang.tithi,
       paksha: raw?.paksha || astroPanchang.paksha,
       nakshatra: raw?.nakshatra || astroNakshatra,
-      sunrise: 'सकाळी ०६:२८',
-      sunset: 'सायं ०६:२५',
+      sunrise: sunriseStr,
+      sunset: sunsetStr,
       isSankashti: raw?.isSankashti || false,
       isEkadashi: raw?.isEkadashi || false,
       isPournima: raw?.isPournima || false,
@@ -479,6 +482,11 @@ export function generate2026DaysForMonth(monthNumber: number): DayData[] {
       moonriseTime: raw?.moonriseTime,
       festivals: mergedFestivals,
       swamiGuidance: raw?.swamiGuidance || dailyGuidance,
+      panchangProvenance: {
+        tithiNakshatra: 'estimated',
+        solarTimings: 'estimated',
+        moonrise: raw?.moonriseTime ? 'estimated' : 'unavailable',
+      },
     });
   }
 
@@ -782,10 +790,10 @@ export const GURUPITH_INFO = {
   darshanTimings: 'सकाळी ५:३० ते रात्री ८:३० (दररोज)',
   darshanTimingsEn: '5:30 AM to 8:30 PM (Daily)',
   aartiTimings: [
-    { name: 'काकड आरती', nameMr: 'काकड आरती', nameEn: 'Kakad Aarti', time: 'सकाळी ५:३० वा.', timeMr: 'सकाळी ५:३० वा.', timeEn: '5:30 AM' },
+    { name: 'काकड आरती', nameMr: 'काकड आरती', nameEn: 'Kakad Aarti', time: 'पहाटे ५:०० ते ५:३० वा.', timeMr: 'पहाटे ५:०० ते ५:३० वा.', timeEn: '5:00 AM–5:30 AM' },
     { name: 'भूपाळी', nameMr: 'भूपाळी', nameEn: 'Bhupali', time: 'सकाळी ८:०० वा.', timeMr: 'सकाळी ८:०० वा.', timeEn: '8:00 AM' },
     { name: 'नैवेद्य आरती', nameMr: 'नैवेद्य आरती', nameEn: 'Morning Naivedya Aarti', time: 'सकाळी १०:३० वा.', timeMr: 'सकाळी १०:३० वा.', timeEn: '10:30 AM' },
-    { name: 'दुर्गा सप्तशती पाठ', nameMr: 'दुर्गा सप्तशती पाठ', nameEn: 'Durga Saptashati Path', time: 'सायंकाळी ५:०० वा.', timeMr: 'सायंकाळी ५:०० वा.', timeEn: '5:00 PM' },
+    { name: 'दुर्गा सप्तशती पाठ', nameMr: 'दुर्गा सप्तशती पाठ', nameEn: 'Durga Saptashati Path', time: 'दुपारी २:०० ते ३:०० वा.', timeMr: 'दुपारी २:०० ते ३:०० वा.', timeEn: '2:00 PM–3:00 PM' },
     { name: 'नैवेद्य आरती', nameMr: 'नैवेद्य आरती', nameEn: 'Evening Naivedya Aarti', time: 'सायंकाळी ६:३० वा.', timeMr: 'सायंकाळी ६:३० वा.', timeEn: '6:30 PM' },
     { name: 'चरण सेवा', nameMr: 'चरण सेवा', nameEn: 'Charan Seva', time: 'रात्री ८:१५ वा.', timeMr: 'रात्री ८:१५ वा.', timeEn: '8:15 PM' },
   ],

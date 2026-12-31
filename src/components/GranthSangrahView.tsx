@@ -387,7 +387,7 @@ export const GranthSangrahView: React.FC<GranthSangrahViewProps> = ({
       <div className="space-y-4">
         {/* Index header card */}
         <div className="rounded-2xl bg-gradient-to-br from-[#FFF9EE] via-white to-amber-50/70 border border-amber-200/80 p-4 sm:p-5 shadow-xs space-y-3">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={backToLibrary}
@@ -396,10 +396,6 @@ export const GranthSangrahView: React.FC<GranthSangrahViewProps> = ({
               <ArrowLeft className="w-4 h-4 shrink-0" />
               <span>{isMr ? 'ग्रंथसंग्रह' : 'Library'}</span>
             </button>
-
-            <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300/80 rounded-lg px-2 py-1 text-right">
-              {isMr ? 'AI-प्रूफरीड · पडताळणी प्रलंबित' : 'AI-proofread · Verification pending'}
-            </span>
           </div>
 
           <div>
@@ -553,9 +549,9 @@ export const GranthSangrahView: React.FC<GranthSangrahViewProps> = ({
                           {sec.titleEn} · {isMr ? `पान ${sec.printedRangeLabel}` : `p. ${sec.printedRangeLabel}`}
                         </span>
                         {sec.hasPendingVerification && (
-                          <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-red-800 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">
-                            <AlertTriangle className="w-3 h-3 shrink-0" />
-                            {isMr ? 'U-01 मंत्र पडताळणी प्रलंबित' : 'U-01 mantra verification pending'}
+                          <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                            <Info className="w-3 h-3 shrink-0" />
+                            {isMr ? 'एक मंत्र मूळ ग्रंथातून वाचावा' : 'One mantra — refer to printed book'}
                           </span>
                         )}
                       </span>
@@ -676,12 +672,12 @@ export const GranthSangrahView: React.FC<GranthSangrahViewProps> = ({
                 </p>
 
                 {granth.hasPendingUnresolved && (
-                  <p className="text-[11px] font-semibold text-red-800 flex items-center gap-1 pt-0.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <p className="text-[11px] font-semibold text-amber-900 flex items-center gap-1 pt-0.5">
+                    <Info className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {isMr
-                        ? '४७-वर्णी मंत्र (U-01) पडताळणी प्रलंबित'
-                        : '47-varna mantra (U-01) pending verification'}
+                        ? 'एक मंत्र सध्या मूळ ग्रंथातून वाचण्यासाठी ठेवला आहे'
+                        : 'One mantra is available in the printed book'}
                     </span>
                   </p>
                 )}

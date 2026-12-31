@@ -11,7 +11,8 @@ import { BottomNav, type MainTabType } from './components/BottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import type { DayData } from './types/calendar';
-import { getTodayDateInfo } from './utils/calendarLogic';
+import { getTodayDateInfo, buildTodayOccasionText } from './utils/calendarLogic';
+import { ENGLISH_DAYS } from './utils/translations';
 import { initDailyNotificationScheduler } from './utils/notificationService';
 import { SplashScreen } from './components/SplashScreen';
 import { WhatsNewModal } from './components/WhatsNewModal';
@@ -24,6 +25,7 @@ import { MapPin, ChevronRight } from 'lucide-react';
 import { GURUPITH_INFO } from './data/calendar2026Data';
 import { OFFICIAL_DARBAR_INSTAGRAM_URL } from './data/kendraSocialServicesData';
 import { PERSONAL_DATA_RESTORED_EVENT } from './utils/personalBackup';
+import { cleanupObsoleteOfflineCacheEntries } from './utils/offlineMediaStore';
 import { useBackLayer } from './utils/navigationStack';
 import {
   getMonthlySevaReminder,
@@ -130,10 +132,10 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<MainTabType>('calendar');
   const [showSplash, setShowSplash] = useState(true);
 
-  // Automatic today date detection: dynamically opens today's year, month & date
-  const todayInfo = getTodayDateInfo();
-  const [currentYear, setCurrentYear] = useState<number>(todayInfo.year);
-  const [currentMonth, setCurrentMonth] = useState<number>(todayInfo.monthNumber);
+  // Automatic today date detection in Asia/Kolkata (IST)
+  const [todayInfo, setTodayInfo] = useState(() => getTodayDateInfo());
+  const [currentYear, setCurrentYear] = useState<number>(() => todayInfo.year);
+  const [currentMonth, setCurrentMonth] = useState<number>(() => todayInfo.monthNumber);
   const [selectedDay, setSelectedDay] = useState<DayData | null>(null);
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -145,6 +147,7 @@ function AppContent() {
   const [kendraLaunchTab, setKendraLaunchTab] = useState<import('./components/MuhuratAndSevaMargView').KendraTabId | null>(null);
   const [sevaLaunchTarget, setSevaLaunchTarget] = useState<{
     tab: import('./components/NityaSevaView').NityaSevaViewId;
+    detail?: import('./components/NityaSevaView').SevaLaunchDetail;
     key: number;
   } | null>(null);
   const [granthLaunchTarget, setGranthLaunchTarget] = useState<
@@ -162,6 +165,11 @@ function AppContent() {
     };
     window.addEventListener(PERSONAL_DATA_RESTORED_EVENT, handleDataRestored);
     return () => window.removeEventListener(PERSONAL_DATA_RESTORED_EVENT, handleDataRestored);
+  }, []);
+
+  // Reclaim obsolete duplicate manual caches safely without touching Workbox or user data (MP074-E)
+  useEffect(() => {
+    void cleanupObsoleteOfflineCacheEntries();
   }, []);
 
   const scrollAppToTop = useCallback((behavior?: ScrollBehavior) => {
@@ -409,40 +417,29 @@ function AppContent() {
     };
   }, []);
 
+  const handleSelectDay = useCallback((day: DayData) => {
+    setSelectedDay(day);
+  }, []);
+
   const handleGoToToday = () => {
     const today = getTodayDateInfo();
+    setTodayInfo(today);
     setCurrentYear(today.year);
     setCurrentMonth(today.monthNumber);
-    setSelectedDay(today.dayData);
+    if (today.isSupported) {
+      setSelectedDay(today.dayData);
+    } else {
+      setSelectedDay(null);
+    }
     handleTabChange('calendar');
   };
 
-  // Build today's top dynamic banner highlight
-  const todayOccasionText = (() => {
-    const d = todayInfo.dayData;
-    const est = d.isEstimated ? (language === 'mr' ? ' (अंदाजित)' : ' (Est.)') : '';
-    if (d.isSankashti) {
-      return language === 'mr'
-        ? `आज संकष्टी चतुर्थी! चंद्रोदय: ${d.moonriseTime || 'रात्री ०८:५०'}${est}`
-        : `Today is Sankashti Chaturthi! Moonrise: ${d.moonriseTime || 'Night'}${est}`;
-    }
-    if (d.isEkadashi) {
-      return language === 'mr' ? `आज पवित्र एकादशी उपवास${est}` : `Today is Sacred Ekadashi Fasting${est}`;
-    }
-    if (d.isSwamiSpecial) {
-      return language === 'mr' ? `आज स्वामी विशेष महामहोत्सव${est}` : `Today is Swami Special Occasion${est}`;
-    }
-    if (d.isPournima) {
-      return language === 'mr' ? `आज पौर्णिमा (सत्यनारायण पूजा)${est}` : `Today is Pournima (Full Moon)${est}`;
-    }
-    if (d.isAmavasya) {
-      return language === 'mr' ? `आज दर्श अमावास्या${est}` : `Today is Amavasya (New Moon)${est}`;
-    }
-    if (d.festivals.length > 0) {
-      return language === 'mr' ? `आजचा सण: ${d.festivals[0].title}${est}` : `Today: ${d.festivals[0].titleEn}${est}`;
-    }
-    return language === 'mr' ? `आजची तिथी: ${d.tithi} (${d.paksha} पक्ष)${est}` : `Today's Tithi: ${d.tithi}${est}`;
-  })();
+  // Build today's top dynamic banner highlight (never substitutes another year's Panchang)
+  const todayOccasionText = todayInfo.isSupported
+    ? buildTodayOccasionText(todayInfo.dayData, language)
+    : language === 'mr'
+    ? `आजच्या वर्षाचे (${todayInfo.civilDateStr}) पंचांग उपलब्ध नाही — केवळ २०२६–२०२८.`
+    : `Panchang unavailable for ${todayInfo.civilDateStr} — supported: 2026–2028.`;
 
   const navTransitionClass = NAV_TRANSITION_CLASS;
 
@@ -470,12 +467,19 @@ function AppContent() {
         <div className="max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto w-full pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-4 lg:px-6 pt-2.5 sm:pt-4 pb-[max(1.75rem,calc(var(--app-bottom-nav-height,4.5rem)*0.3))]">
           {/* Directional GPU-composited Tab Transition Container */}
           <div key={activeTab} className={navTransitionClass}>
-          {/* Dynamic Today's Special Alert Banner */}
+          {/* Dynamic Today's Special Alert Banner (honestly shows unavailability outside 2026–2028) */}
           {activeTab === 'calendar' && (
             <button
               type="button"
-              onClick={() => setSelectedDay(todayInfo.dayData)}
-              className="group w-full min-h-[62px] text-left mb-2.5 sm:mb-3.5 cursor-pointer rounded-2xl bg-gradient-to-r from-orange-700 via-orange-600 to-amber-600 p-2.5 sm:p-3 text-white shadow-[0_10px_24px_-12px_rgba(194,65,12,0.55)] ring-1 ring-inset ring-amber-200/30 flex items-center justify-between gap-2 transition-all duration-150 hover:shadow-[0_12px_28px_-10px_rgba(194,65,12,0.65)] active:scale-[0.985]"
+              onClick={() => {
+                if (todayInfo.isSupported) setSelectedDay(todayInfo.dayData);
+              }}
+              disabled={!todayInfo.isSupported}
+              className={`group w-full min-h-[62px] text-left mb-2.5 sm:mb-3.5 rounded-2xl p-2.5 sm:p-3 text-white shadow-[0_10px_24px_-12px_rgba(194,65,12,0.55)] ring-1 ring-inset ring-amber-200/30 flex items-center justify-between gap-2 transition-all duration-150 ${
+                todayInfo.isSupported
+                  ? 'cursor-pointer bg-gradient-to-r from-orange-700 via-orange-600 to-amber-600 hover:shadow-[0_12px_28px_-10px_rgba(194,65,12,0.65)] active:scale-[0.985]'
+                  : 'cursor-default bg-gradient-to-r from-slate-700 via-slate-600 to-amber-800'
+              }`}
             >
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div className="relative shrink-0">
@@ -488,7 +492,7 @@ function AppContent() {
                     className="w-10 h-10 rounded-xl object-cover ring-2 ring-amber-200/85 shadow-xs"
                   />
                   <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-[9px] font-black text-white border border-white tabular-nums">
-                    {todayInfo.dayData.isSwamiSpecial ? 'ॐ' : todayInfo.dayData.dayOfMonth}
+                    {todayInfo.isSupported && todayInfo.dayData.isSwamiSpecial ? 'ॐ' : todayInfo.civilDayOfMonth}
                   </span>
                 </div>
                 <div className="min-w-0 flex-1">
@@ -497,19 +501,33 @@ function AppContent() {
                       {t('today')}
                     </span>
                     <span className="text-amber-300/60 shrink-0">·</span>
-                    <p className="text-[11px] text-amber-100 font-bold truncate">
-                      {todayInfo.dayData.marathiDayName} · {todayInfo.dayData.tithi}
+                    <p
+                      className={`text-[11px] text-amber-100 font-bold tabular-nums ${
+                        todayInfo.isSupported ? 'truncate' : 'whitespace-normal leading-snug'
+                      }`}
+                    >
+                      {todayInfo.isSupported
+                        ? `${language === 'en' ? ENGLISH_DAYS[todayInfo.dayData.dayOfWeek] : todayInfo.dayData.marathiDayName} · ${todayInfo.dayData.tithi}`
+                        : todayInfo.civilDateStr}
                     </p>
                   </div>
-                  <p className="text-xs sm:text-sm font-black text-white leading-tight mt-0.5 truncate">
+                  <p
+                    className={`text-xs sm:text-sm font-black text-white mt-0.5 ${
+                      todayInfo.isSupported
+                        ? 'leading-tight truncate'
+                        : 'leading-snug whitespace-normal break-words'
+                    }`}
+                  >
                     {todayOccasionText}
                   </p>
                 </div>
               </div>
-              <span className="shrink-0 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/95 group-hover:bg-white text-orange-800 text-[11px] font-black shadow-xs whitespace-nowrap flex items-center gap-0.5 transition-colors">
-                <span>{t('viewDetails')}</span>
-                <ChevronRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
-              </span>
+              {todayInfo.isSupported && (
+                <span className="shrink-0 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/95 group-hover:bg-white text-orange-800 text-[11px] font-black shadow-xs whitespace-nowrap flex items-center gap-0.5 transition-colors">
+                  <span>{t('viewDetails').replace('→', '').trim()}</span>
+                  <ChevronRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+                </span>
+              )}
             </button>
           )}
 
@@ -521,8 +539,9 @@ function AppContent() {
               currentMonth={currentMonth}
               onChangeYear={setCurrentYear}
               onChangeMonth={setCurrentMonth}
-              onSelectDay={setSelectedDay}
+              onSelectDay={handleSelectDay}
               selectedDateStr={selectedDay?.date}
+              todayInfoOverride={todayInfo}
             />
           )}
 
@@ -548,6 +567,7 @@ function AppContent() {
               <NityaSevaView
                 key={`seva-${storageRevision}-${sevaLaunchTarget?.key ?? 0}`}
                 initialTab={sevaLaunchTarget?.tab ?? 'home'}
+                launchDetail={sevaLaunchTarget?.detail}
                 onOpenOfflineVault={() => setIsOfflineVaultOpen(true)}
               />
             )}
@@ -655,8 +675,8 @@ function AppContent() {
               });
               handleTabChange('saramrut');
             }}
-            onSelectSevaTab={tab => {
-              setSevaLaunchTarget({ tab, key: Date.now() });
+            onSelectSevaTab={(tab, detail) => {
+              setSevaLaunchTarget({ tab, detail, key: Date.now() });
               handleTabChange('nitya_seva');
             }}
             onSelectKendraTab={tab => {

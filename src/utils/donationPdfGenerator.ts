@@ -12,8 +12,10 @@ import {
 } from './currencyWords';
 import { sanitizeUntrustedText } from './donationOcrParser';
 import {
-  commitDonationAckNumber,
+  commitDonationAckAtomic,
   peekNextDonationAckNumber,
+  releaseDonationAckAtomic,
+  reserveDonationAckAtomic,
 } from './donationAckNumber';
 
 export interface DonationAcknowledgementPayload {
@@ -28,6 +30,7 @@ export interface DonationAcknowledgementPayload {
   ackId?: string;
   generatedAtIst?: string;
   isTestSample: boolean;
+  beneficiaryUnverified?: boolean;
 }
 
 export interface GeneratedPdfResult {
@@ -38,6 +41,7 @@ export interface GeneratedPdfResult {
   ackId: string;
   generatedAtIst: string;
   isProvisionalLocalSequence: true;
+  beneficiaryUnverified: boolean;
 }
 
 const CANVAS_W = 2400;
@@ -831,7 +835,7 @@ export async function renderDonationAcknowledgementCanvas(
   const cardX = 768;
   const cardY = 508;
   const cardW = 1548;
-  const cardH = 562;
+  const cardH = 552;
 
   ctx.save();
   ctx.fillStyle = 'rgba(255, 252, 244, 0.96)';
@@ -967,6 +971,35 @@ export async function renderDonationAcknowledgementCanvas(
   });
   drawRow(932, 'date', 'दिनांक व वेळ / Date & Time', paymentDateTime, { fontSize: 29 });
   drawRow(1012, 'utr', 'UPI व्यवहार क्रमांक / UTR', upiRef, { fontSize: 30 });
+
+  // Explicit MR/EN beneficiary-unverified provisional warning (fits cleanly between details card & blessing box)
+  if (payload.beneficiaryUnverified) {
+    const warnX = 768;
+    const warnY = 1067;
+    const warnW = 1548;
+    const warnH = 30;
+    ctx.save();
+    ctx.fillStyle = '#fef3c7';
+    drawRoundedRect(ctx, warnX, warnY, warnW, warnH, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    const warnText =
+      'चेतावणी: लाभार्थ्याची पडताळणी झालेली नाही (तात्पुरती पोच)  ·  WARNING: Beneficiary Unverified — Provisional Only (Not Bank-Verified)';
+    ctx.fillStyle = '#7c2d12';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let warnFont = 18;
+    ctx.font = `800 ${warnFont}px ${FONT_STACK}`;
+    while (warnFont > 13 && ctx.measureText(warnText).width > warnW - 36) {
+      warnFont -= 1;
+      ctx.font = `800 ${warnFont}px ${FONT_STACK}`;
+    }
+    ctx.fillText(warnText, warnX + warnW / 2, warnY + warnH / 2 + 1);
+    ctx.restore();
+  }
 
   // 7. Devotional Blessing Box with flanking golden filigree
   const blessX = 995;
@@ -1143,8 +1176,29 @@ function dataUrlToBlob(dataUrl: string): Blob {
 export async function generateDonationAcknowledgementPdf(
   payload: DonationAcknowledgementPayload
 ): Promise<GeneratedPdfResult> {
-  const { canvas, ackNumber, ackId, generatedAtIst } = await renderDonationAcknowledgementCanvas(payload);
+  const safePaymentDateTime = payload.paymentDateTime
+    ? sanitizeUntrustedText(payload.paymentDateTime, 64)
+    : payload.paymentDate && payload.paymentTime
+      ? sanitizeUntrustedText(`${payload.paymentDate}, ${payload.paymentTime}`, 64)
+      : '';
+
+  // Reserve a unique provisional sequence atomically across same-origin tabs via IndexedDB
+  // BEFORE rendering, committing ONLY after PDF output succeeds and releasing cleanly on error.
+  let reserved: { ackNumber: string; token: string } | null = null;
+  if (!payload.isTestSample && !payload.ackNumber?.trim() && safePaymentDateTime) {
+    reserved = await reserveDonationAckAtomic(payload.paymentDate, safePaymentDateTime);
+  }
+
+  const effectivePayload: DonationAcknowledgementPayload = reserved
+    ? { ...payload, ackNumber: reserved.ackNumber }
+    : payload;
+
+  let canvasRef: HTMLCanvasElement | null = null;
   try {
+    const { canvas, ackNumber, ackId, generatedAtIst } =
+      await renderDonationAcknowledgementCanvas(effectivePayload);
+    canvasRef = canvas;
+
     const imgData = canvas.toDataURL('image/jpeg', 0.94);
     const previewBlob = await new Promise<Blob>(resolve => {
       canvas.toBlob(
@@ -1179,9 +1233,13 @@ export async function generateDonationAcknowledgementPdf(
 
     pdf.addImage(imgData, 'JPEG', x, y, imgW, imgH, undefined, 'FAST');
     const blob = pdf.output('blob');
-    // Commit daily sequence counter ONLY after successful PDF generation (never on preview/error/test samples)
-    if (!payload.isTestSample && !payload.ackNumber) {
-      commitDonationAckNumber(ackNumber);
+
+    // Commit daily sequence counter atomically ONLY after successful PDF generation
+    // and BEFORE exposing the generated PDF to the UI (never on preview/error/test samples).
+    if (reserved) {
+      const toCommit = reserved;
+      await commitDonationAckAtomic(toCommit.ackNumber, toCommit.token);
+      reserved = null;
     }
     const filename = `Swami-Darbar-${payload.isTestSample ? 'TEST-SAMPLE-' : ''}Acknowledgement-${ackNumber}.pdf`;
     return {
@@ -1192,11 +1250,25 @@ export async function generateDonationAcknowledgementPdf(
       ackId,
       generatedAtIst,
       isProvisionalLocalSequence: true,
+      beneficiaryUnverified: Boolean(payload.beneficiaryUnverified),
     };
+  } catch (err) {
+    if (reserved) {
+      const toRelease = reserved;
+      try {
+        await releaseDonationAckAtomic(toRelease.ackNumber, toRelease.token);
+      } catch {
+        // Best-effort lease cleanup must never mask the primary allocation/PDF error.
+      }
+      reserved = null;
+    }
+    throw err;
   } finally {
-    const ctx = canvas.getContext('2d');
-    ctx?.clearRect(0, 0, canvas.width, canvas.height);
-    canvas.width = 0;
-    canvas.height = 0;
+    if (canvasRef) {
+      const ctx = canvasRef.getContext('2d');
+      ctx?.clearRect(0, 0, canvasRef.width, canvasRef.height);
+      canvasRef.width = 0;
+      canvasRef.height = 0;
+    }
   }
 }

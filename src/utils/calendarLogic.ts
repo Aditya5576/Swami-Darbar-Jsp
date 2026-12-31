@@ -3,10 +3,14 @@ import {
   getMultiYearMonthDays,
   getMultiYearMonthMeta,
   SUPPORTED_YEARS,
+  MIN_SUPPORTED_YEAR,
+  MAX_SUPPORTED_YEAR,
+  isSupportedYear,
+  clampSupportedYear,
   type SupportedYear,
 } from './calendarMultiYear';
 
-export { SUPPORTED_YEARS, type SupportedYear };
+export { SUPPORTED_YEARS, MIN_SUPPORTED_YEAR, MAX_SUPPORTED_YEAR, isSupportedYear, type SupportedYear };
 import { prepareSearchQuery, scoreSearchMatch } from './bilingualSearch';
 
 const MARATHI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
@@ -88,8 +92,8 @@ export function getIndiaCivilDateParts(date: Date = new Date()): {
 
 /**
  * Automatically calculates today's date info in Asia/Kolkata (Indian temple civil date).
- * If the IST year is between 2025 and 2030, it opens that exact year, month, and day.
- * Otherwise, it safely maps to the nearest valid year.
+ * If the IST year is between 2026 and 2028, it opens that exact year, month, and day.
+ * Otherwise, it safely maps to the nearest supported year.
  */
 export function getTodayDateInfo(overrideDate?: Date): {
   dateStr: string;
@@ -97,10 +101,17 @@ export function getTodayDateInfo(overrideDate?: Date): {
   monthNumber: number;
   dayOfMonth: number;
   dayData: DayData;
+  isSupported: boolean;
+  civilDateStr: string;
+  civilYear: number;
+  civilMonthNumber: number;
+  civilDayOfMonth: number;
 } {
   const now = overrideDate || new Date();
   const ist = getIndiaCivilDateParts(now);
-  const year = Math.min(Math.max(ist.year, 2025), 2030);
+  const isSupported = isSupportedYear(ist.year);
+  const civilDateStr = `${ist.year}-${String(ist.month).padStart(2, '0')}-${String(ist.day).padStart(2, '0')}`;
+  const year = clampSupportedYear(ist.year);
   const monthNumber = Math.min(Math.max(ist.month, 1), 12);
   const meta = getMonthMeta(monthNumber, year);
   const dayOfMonth = Math.min(Math.max(ist.day, 1), meta.totalDays);
@@ -113,7 +124,59 @@ export function getTodayDateInfo(overrideDate?: Date): {
     monthNumber,
     dayOfMonth,
     dayData,
+    isSupported,
+    civilDateStr,
+    civilYear: ist.year,
+    civilMonthNumber: ist.month,
+    civilDayOfMonth: ist.day,
   };
+}
+
+/**
+ * Builds the Today banner highlight text with accurate Swami Special priority
+ * (so co-occurring observances like 2027-10-26 Shreepad Shreevallabh Punyatithi are never hidden)
+ * and non-universal Smarta vs Bhagwat (Vaishnava) Ekadashi wording.
+ */
+export function buildTodayOccasionText(d: DayData, language: 'mr' | 'en'): string {
+  const est = d.isEstimated ? (language === 'mr' ? ' (अंदाजित)' : ' (Est.)') : '';
+  const isBhagwat = d.isEkadashi && d.festivals.some(f => f.title.includes('भागवत एकादशी'));
+  const swamiFest = d.festivals.find(f => f.category === 'swami');
+
+  if (d.isSankashti) {
+    return language === 'mr'
+      ? `आज संकष्टी चतुर्थी! चंद्रोदय: ${d.moonriseTime || 'रात्री ०८:५०'}${est}`
+      : `Today is Sankashti Chaturthi! Moonrise: ${d.moonriseTime || 'Night'}${est}`;
+  }
+  if (d.isSwamiSpecial) {
+    if (language === 'mr') {
+      const label = swamiFest?.title || d.festivals[0]?.title || 'स्वामी विशेष महामहोत्सव';
+      const bhagwatNote = isBhagwat ? ' · भागवत (वैष्णव) एकादशी' : '';
+      return `आज स्वामी विशेष: ${label}${bhagwatNote}${est}`;
+    }
+    const labelEn = swamiFest?.titleEn || d.festivals[0]?.titleEn || 'Swami Special Occasion';
+    const bhagwatNoteEn = isBhagwat ? ' · Bhagwat (Vaishnava) Ekadashi' : '';
+    return `Swami Special: ${labelEn}${bhagwatNoteEn}${est}`;
+  }
+  if (d.isEkadashi) {
+    if (isBhagwat) {
+      return language === 'mr'
+        ? `आज भागवत (वैष्णव) एकादशी${est}`
+        : `Today is Bhagwat (Vaishnava) Ekadashi${est}`;
+    }
+    return language === 'mr'
+      ? `आज पवित्र एकादशी उपवास${est}`
+      : `Today is Sacred Ekadashi Fasting${est}`;
+  }
+  if (d.isPournima) {
+    return language === 'mr' ? `आज पौर्णिमा (सत्यनारायण पूजा)${est}` : `Today is Pournima (Full Moon)${est}`;
+  }
+  if (d.isAmavasya) {
+    return language === 'mr' ? `आज दर्श अमावास्या${est}` : `Today is Amavasya (New Moon)${est}`;
+  }
+  if (d.festivals.length > 0) {
+    return language === 'mr' ? `आजचा सण: ${d.festivals[0].title}${est}` : `Today: ${d.festivals[0].titleEn}${est}`;
+  }
+  return language === 'mr' ? `आजची तिथी: ${d.tithi} (${d.paksha} पक्ष)${est}` : `Today's Tithi: ${d.tithi}${est}`;
 }
 
 /**
@@ -153,9 +216,9 @@ export function getDayByDate(dateStr: string): DayData | null {
   const month = parseInt(parts[1], 10);
   const day = parseInt(parts[2], 10);
   if (isNaN(year) || isNaN(month) || isNaN(day) || month < 1 || month > 12) return null;
+  if (!isSupportedYear(year)) return null;
 
-  const validYear = Math.min(Math.max(year, 2025), 2030);
-  const days = getMonthDays(month, validYear);
+  const days = getMonthDays(month, year);
   return days.find(d => d.dayOfMonth === day) || null;
 }
 
@@ -166,6 +229,7 @@ export function getYearlySpecialDays(
   category: 'ekadashi' | 'sankashti' | 'pournima' | 'amavasya' | 'gurupushya' | 'swami' | 'holiday',
   year: number = 2026
 ): DayData[] {
+  if (!isSupportedYear(year)) return [];
   const results: DayData[] = [];
   for (let m = 1; m <= 12; m++) {
     const days = getMonthDays(m, year);
@@ -183,9 +247,10 @@ export function getYearlySpecialDays(
 }
 
 /**
- * Search events and notes across a year
+ * Search events and notes across a supported year (2026–2028)
  */
 export function searchYear(query: string, year: number = 2026): DayData[] {
+  if (!isSupportedYear(year)) return [];
   const prepared = prepareSearchQuery(query);
   if (!prepared) return [];
 
@@ -198,19 +263,34 @@ export function searchYear(query: string, year: number = 2026): DayData[] {
         day.dayOfMonth,
         day.marathiDayName,
         day.tithi,
+        day.tithiRaw,
         day.nakshatra,
         ...day.festivals.flatMap(f => [f.title, f.titleEn]),
       ];
+      const muhuratSearchLabels = (day.muhuratCategories || []).map(k => {
+        if (k === 'vivah') return 'विवाह vivah marriage';
+        if (k === 'sakharpuda') return 'साखरपुडा sakharpuda engagement';
+        if (k === 'vastushanti') return 'वास्तुशांती vastushanti grihapravesh vastu';
+        if (k === 'bhumipujan') return 'भूमिपूजन bhumipujan groundbreaking';
+        if (k === 'upanayan') return 'उपनयन upanayan thread munja';
+        if (k === 'javal') return 'जावळ javal mundan';
+        return k;
+      });
       const secondaryFields: (string | number | null | undefined)[] = [
         day.marathiMonth,
         day.paksha,
+        ...(day.timingsPrintedMr || []),
+        ...muhuratSearchLabels,
         ...day.festivals.map(f => f.description),
         day.isEkadashi ? 'ekadashi एकादशी' : '',
+        day.isEkadashi && day.festivals.some(f => f.title.includes('भागवत एकादशी')) ? 'bhagwat vaishnava भागवत वैष्णव' : '',
+        day.isEkadashi && day.festivals.some(f => f.title.includes('स्मार्त एकादशी')) ? 'smarta स्मार्त' : '',
         day.isSankashti ? 'sankashti संकष्टी' : '',
         day.isPournima ? 'purnima pournima पौर्णिमा' : '',
         day.isAmavasya ? 'amavasya अमावस्या' : '',
         day.isSwamiSpecial ? 'swami स्वामी' : '',
         day.isGuruPushya ? 'gurupushya गुरुपुष्यामृत' : '',
+        day.isEclipse ? 'eclipse grahan ग्रहण सूर्यग्रहण' : '',
       ];
       const score = scoreSearchMatch(prepared, primaryFields, secondaryFields);
       if (score > 0) {

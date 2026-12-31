@@ -1,6 +1,63 @@
 import { getIndiaCivilDateParts } from './calendarLogic';
 
+export const SEVA_CONTRIBUTION_PER_ITEM_INR = 15;
 export const SEVA_CONTRIBUTION_AMOUNT_INR = 90;
+export const SEVA_REQUESTED_DEADLINE_DAY = 10;
+
+export const ANNAPURNA_YOJANA_TITLE_MR = 'श्री माता अन्नपूर्णा योजना';
+export const ANNAPURNA_YOJANA_TITLE_EN = 'Shri Mata Annapurna Yojana';
+
+export interface AnnapurnaSevaItem {
+  id:
+    | 'swami_garlands'
+    | 'deity_garlands'
+    | 'goseva_fodder'
+    | 'annadan_meals'
+    | 'arogya_medicines'
+    | 'abhyasika_study';
+  amountInr: number;
+  labelMr: string;
+  labelEn: string;
+}
+
+export const ANNAPURNA_SEVA_ITEMS: ReadonlyArray<AnnapurnaSevaItem> = Object.freeze([
+  Object.freeze({
+    id: 'swami_garlands',
+    amountInr: SEVA_CONTRIBUTION_PER_ITEM_INR,
+    labelMr: 'स्वामी दरबार पूजा पुष्पहार',
+    labelEn: 'Swami Darbar Puja flower garlands',
+  }),
+  Object.freeze({
+    id: 'deity_garlands',
+    amountInr: SEVA_CONTRIBUTION_PER_ITEM_INR,
+    labelMr: 'माता अन्नपूर्णा, लक्ष्मीनारायण व राधाकृष्ण पूजा पुष्पहार',
+    labelEn: 'Mata Annapurna, Lakshminarayan & Radha Krishna Puja flower garlands',
+  }),
+  Object.freeze({
+    id: 'goseva_fodder',
+    amountInr: SEVA_CONTRIBUTION_PER_ITEM_INR,
+    labelMr: 'गोसेवा — गोवंश चारा सेवा',
+    labelEn: 'Cow fodder through Goseva',
+  }),
+  Object.freeze({
+    id: 'annadan_meals',
+    amountInr: SEVA_CONTRIBUTION_PER_ITEM_INR,
+    labelMr: 'अन्नदान — रुग्णांसाठी सात्विक भोजन',
+    labelEn: 'Satvik meals for patients through Annadan',
+  }),
+  Object.freeze({
+    id: 'arogya_medicines',
+    amountInr: SEVA_CONTRIBUTION_PER_ITEM_INR,
+    labelMr: 'आरोग्य सेवा — रुग्णांसाठी औषधे',
+    labelEn: 'Medicines for patients through Arogya Seva',
+  }),
+  Object.freeze({
+    id: 'abhyasika_study',
+    amountInr: SEVA_CONTRIBUTION_PER_ITEM_INR,
+    labelMr: 'अभ्यासिका — विद्यार्थ्यांसाठी मोफत अभ्यास सुविधा',
+    labelEn: 'Free study facilities for students through Abhyasika',
+  }),
+]);
 
 export type MonthlySevaReminderKind = 'advance' | 'due' | 'final';
 

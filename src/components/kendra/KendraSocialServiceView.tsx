@@ -2,14 +2,15 @@ import React from 'react';
 import {
   CheckCircle2,
   ExternalLink,
-  Heart,
-  Home,
   Phone,
-  Stethoscope,
-  UtensilsCrossed,
 } from 'lucide-react';
+import {
+  ArogyaLotusIcon,
+  GosevaIcon,
+  PrasadBowlIcon,
+  TempleIcon,
+} from '../icons/DevotionalIcons';
 import { useLanguage } from '../../context/LanguageContext';
-import { GURUPITH_INFO } from '../../data/calendar2026Data';
 import { DARBAR_ACK_CONSTANTS } from '../../data/kendraData';
 import {
   KENDRA_SOCIAL_SERVICES,
@@ -23,22 +24,22 @@ const SERVICE_VISUALS: Record<
   { icon: React.ReactNode; badgeClass: string; heroClass: string }
 > = {
   goseva: {
-    icon: <Heart className="w-6 h-6 text-amber-800" aria-hidden="true" />,
+    icon: <GosevaIcon className="w-7 h-7 text-amber-800" aria-hidden="true" />,
     badgeClass: 'bg-amber-100/90 border-amber-200/80',
     heroClass: 'from-amber-50/90 via-white to-orange-50/70',
   },
   arogya_mandir: {
-    icon: <Stethoscope className="w-6 h-6 text-orange-700" aria-hidden="true" />,
+    icon: <ArogyaLotusIcon className="w-7 h-7 text-orange-700" aria-hidden="true" />,
     badgeClass: 'bg-orange-100/85 border-orange-200/80',
     heroClass: 'from-orange-50/85 via-white to-amber-50/70',
   },
   annachhatra_bhaktniwas: {
-    icon: <Home className="w-6 h-6 text-amber-800" aria-hidden="true" />,
+    icon: <TempleIcon className="w-7 h-7 text-amber-800" aria-hidden="true" />,
     badgeClass: 'bg-amber-100/85 border-amber-200/80',
     heroClass: 'from-amber-50/85 via-white to-orange-50/65',
   },
   rugn_annadan: {
-    icon: <UtensilsCrossed className="w-6 h-6 text-rose-700" aria-hidden="true" />,
+    icon: <PrasadBowlIcon className="w-7 h-7 text-rose-700" aria-hidden="true" />,
     badgeClass: 'bg-rose-100/80 border-rose-200/80',
     heroClass: 'from-orange-50/85 via-white to-rose-50/60',
   },
@@ -87,12 +88,17 @@ export const KendraSocialServiceView: React.FC<KendraSocialServiceViewProps> = (
       </section>
 
       {/* Authentic Devotional Description */}
-      <section className="rounded-2xl sm:rounded-3xl bg-white border border-orange-200/70 shadow-xs p-5 sm:p-6 space-y-3.5">
-        {paragraphs.map((text, idx) => (
-          <p key={idx} className="text-sm sm:text-[15px] leading-relaxed text-slate-700">
-            {text}
-          </p>
-        ))}
+      <section className="rounded-2xl sm:rounded-3xl bg-white border border-orange-200/70 shadow-xs p-5 sm:p-6 space-y-3">
+        <h3 className="text-sm sm:text-base font-black text-orange-950 pb-2 border-b border-orange-100">
+          {language === 'mr' ? 'सेवेची माहिती' : 'About This Seva'}
+        </h3>
+        <div className="space-y-3">
+          {paragraphs.map((text, idx) => (
+            <p key={idx} className="text-sm sm:text-[15px] leading-relaxed text-slate-700">
+              {text}
+            </p>
+          ))}
+        </div>
       </section>
 
       {/* Confirmed Highlights (only shown where concrete confirmed details exist) */}

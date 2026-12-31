@@ -206,13 +206,18 @@ export function buildTodayNotificationMessage(day: DayData, lang: 'mr' | 'en' = 
       title = `🔴 आज संकष्टी चतुर्थी आहे!${estSuffixMr}`;
       body = `आज पावन संकष्टी चतुर्थी उपवास${moon}. संकटनाशन गणेश स्तोत्र व श्री स्वामी समर्थ नामस्मरण करा.`;
     } else if (isSwamiSpecial) {
-      const festTitle = hasFestivals ? day.festivals[0].title : 'विशेष पर्व';
+      const swamiFest = day.festivals.find(f => f.category === 'swami');
+      const festTitle = swamiFest?.title || (hasFestivals ? day.festivals[0].title : 'विशेष पर्व');
+      const isBhagwat = isEkadashi && day.festivals.some(f => f.title.includes('भागवत एकादशी'));
       title = `🕉️ आज स्वामी विशेष पर्व: ${festTitle}${estSuffixMr}`;
-      body = `आज श्री स्वामी समर्थ महाराजांचा पावन दिन! तारक मंत्र व नामजप करावा. आम्ही गेलो नाही, जिवंतचि आहोत!`;
+      body = `आज श्री स्वामी समर्थ महाराजांचा पावन दिन! तारक मंत्र व नामजप करावा. आम्ही गेलो नाही, जिवंतचि आहोत!${isBhagwat ? ` आज स्मार्त एकादशीनंतरची वैष्णव भागवत एकादशी देखील आहे (मूळ तिथी: ${day.tithi}).` : ''}`;
     } else if (isEkadashi) {
-      const ekaName = hasFestivals ? day.festivals[0].title : 'एकादशी उपवास';
+      const ekaName = hasFestivals ? day.festivals[0].title : 'एकादशी';
+      const isBhagwat = day.festivals.some(f => f.title.includes('भागवत एकादशी'));
       title = `🟣 आज पवित्र ${ekaName} आहे!${estSuffixMr}`;
-      body = `आज सर्व पापांचे क्षालन करणारी एकादशी. उपवास, विष्णू सहस्रनाम व स्वामी नामस्मरण करा.`;
+      body = isBhagwat
+        ? `स्मार्त एकादशीनंतरची वैष्णव भागवत एकादशी (मूळ तिथी: ${day.tithi}). वैष्णव परंपरेनुसार उपवास व नामस्मरण करा.`
+        : `आज सर्व पापांचे क्षालन करणारी एकादशी. उपवास, विष्णू सहस्रनाम व स्वामी नामस्मरण करा.`;
     } else if (isPournima) {
       const pTitle = hasFestivals ? day.festivals[0].title : 'पौर्णिमा';
       title = `🌕 आज ${pTitle} आहे!${estSuffixMr}`;
@@ -238,13 +243,18 @@ export function buildTodayNotificationMessage(day: DayData, lang: 'mr' | 'en' = 
       title = `🔴 Today is Sankashti Chaturthi!${estSuffixEn}`;
       body = `Auspicious Sankashti fasting today${moon}. Recite Sankatnashan Ganesh Stotra and chant Shree Swami Samarth.`;
     } else if (isSwamiSpecial) {
-      const festTitle = hasFestivals ? day.festivals[0].titleEn : 'Swami Special Day';
+      const swamiFest = day.festivals.find(f => f.category === 'swami');
+      const festTitle = swamiFest?.titleEn || (hasFestivals ? day.festivals[0].titleEn : 'Swami Special Day');
+      const isBhagwat = isEkadashi && day.festivals.some(f => f.title.includes('भागवत एकादशी'));
       title = `🕉️ Swami Special: ${festTitle}${estSuffixEn}`;
-      body = `A deeply auspicious day dedicated to Shree Swami Samarth Maharaj. Recite Tarak Mantra & 108 Japa.`;
+      body = `A deeply auspicious day dedicated to Shree Swami Samarth Maharaj. Recite Tarak Mantra & 108 Japa.${isBhagwat ? ` Today is also the Paired Vaishnava (Bhagwat) Ekadashi observance (printed Tithi: ${day.tithi}).` : ''}`;
     } else if (isEkadashi) {
-      const ekaName = hasFestivals ? day.festivals[0].titleEn : 'Ekadashi Vrat';
+      const ekaName = hasFestivals ? day.festivals[0].titleEn : 'Ekadashi';
+      const isBhagwat = day.festivals.some(f => f.title.includes('भागवत एकादशी'));
       title = `🟣 Today is Sacred ${ekaName}!${estSuffixEn}`;
-      body = `Fasting & prayers today. Chant the holy names of Lord Vishnu and Swami Maharaj.`;
+      body = isBhagwat
+        ? `Paired Vaishnava (Bhagwat) Ekadashi following Smarta Ekadashi (printed Tithi: ${day.tithi}). Observed according to the Vaishnava tradition.`
+        : `Fasting & prayers today. Chant the holy names of Lord Vishnu and Swami Maharaj.`;
     } else if (isPournima) {
       title = `🌕 Today is Pournima (Full Moon)!${estSuffixEn}`;
       body = `Satyanarayan worship & holy prayers. May divine grace illuminate your home.`;
@@ -307,7 +317,14 @@ export async function sendDailyNotification(
     if (requested !== 'granted') return false;
   }
 
-  const targetDay = dayData || getTodayDateInfo().dayData;
+  let targetDay = dayData;
+  if (!targetDay) {
+    const todayInfo = getTodayDateInfo();
+    if (!todayInfo.isSupported) {
+      return false;
+    }
+    targetDay = todayInfo.dayData;
+  }
   const { title, body, badgeIcon } = buildTodayNotificationMessage(targetDay, lang);
 
   if (playChime) {
@@ -715,6 +732,7 @@ export function initDailyNotificationScheduler(lang: 'mr' | 'en' = 'mr'): () => 
     const todayDateStr = getLocalDateKey(now);
     if (!isPastTargetTime || settings.lastNotifiedDate === todayDateStr) return;
     if (dailyDispatchInFlightDate === todayDateStr) return;
+    if (!getTodayDateInfo(now).isSupported) return;
 
     dailyDispatchInFlightDate = todayDateStr;
     try {

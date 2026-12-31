@@ -17,6 +17,7 @@ import {
   ZoomIn,
   Copy,
   Check,
+  WifiOff,
 } from 'lucide-react';
 import {
   DARBAR_ACK_CONSTANTS,
@@ -29,17 +30,20 @@ import {
 } from '../../data/kendraData';
 import { useLanguage } from '../../context/LanguageContext';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
 import {
   amountToEnglishWords,
   amountToMarathiWords,
   formatIndianCurrency,
 } from '../../utils/currencyWords';
 import {
+  classifyDonationBeneficiary,
   validateDonorSubmission,
   type DonationOcrParseResult,
 } from '../../utils/donationOcrParser';
 import { runOnDeviceDonationOcr } from '../../utils/donationOcrEngine';
 import { generateDonationAcknowledgementPdf } from '../../utils/donationPdfGenerator';
+import { DonationAckAllocationError } from '../../utils/donationAckNumber';
 
 declare const __IS_DEV_SERVER__: boolean;
 
@@ -56,6 +60,7 @@ interface GeneratedReceiptState {
   generatedAtIst: string;
   filename: string;
   isTest: boolean;
+  beneficiaryUnverified: boolean;
   pdfBlob: Blob;
   previewUrl: string;
 }
@@ -102,9 +107,17 @@ function describeOcrError(code: string, language: 'mr' | 'en'): string {
       mr: 'ऑन-डिव्हाइस OCR इंजिनमध्ये तांत्रिक अडचण आली. कृपया पुन्हा प्रयत्न करा.',
       en: 'The on-device OCR engine hit an unexpected error. Please try again.',
     },
+    offline: {
+      mr: 'स्क्रीनशॉट वाचण्यासाठी (OCR) इंटरनेट कनेक्शन आवश्यक आहे. कृपया इंटरनेट सुरू करून पुन्हा प्रयत्न करा. स्कॅन पूर्ण झाल्यावर PDF पोच ऑफलाइनही तयार करता येते.',
+      en: 'Internet connectivity is required to load and scan screenshots (OCR). Please reconnect and try again. Once scanned, PDF acknowledgement generation remains available offline.',
+    },
     engine_load_failed: {
-      mr: 'ऑन-डिव्हाइस OCR इंजिन लोड होऊ शकले नाही. कृपया पुन्हा प्रयत्न करा.',
-      en: 'Could not load the on-device OCR engine. Please try again.',
+      mr: 'ऑन-डिव्हाइस OCR इंजिन या ब्राउझरमध्ये सुरू होऊ शकले नाही. तुमच्या स्क्रीनशॉटमध्ये अडचण नाही — कृपया पेज रिफ्रेश करून पुन्हा प्रयत्न करा.',
+      en: 'The on-device OCR engine could not initialize in this browser. Your screenshot was not rejected — please refresh the page and try again.',
+    },
+    engine_assets_unavailable: {
+      mr: 'OCR इंजिनच्या आवश्यक फाइल्स लोड होऊ शकल्या नाहीत. कृपया इंटरनेट कनेक्शन तपासून पेज रिफ्रेश करा आणि पुन्हा प्रयत्न करा.',
+      en: 'Required OCR engine resources could not be loaded right now. Your screenshot was not rejected — please check your connection, refresh the page, and try again.',
     },
     ocr_failed: {
       mr: 'स्क्रीनशॉट वाचता आला नाही. कृपया स्पष्ट स्क्रीनशॉट निवडून पुन्हा प्रयत्न करा.',
@@ -114,8 +127,8 @@ function describeOcrError(code: string, language: 'mr' | 'en'): string {
   return (
     map[code]?.[language] ??
     (language === 'mr'
-      ? 'स्क्रीनशॉट वाचताना अडचण आली. कृपया स्पष्ट स्क्रीनशॉट पुन्हा अपलोड करा.'
-      : 'Failed to read screenshot. Please upload a clear payment screenshot and try again.')
+      ? 'स्क्रीनशॉट वाचताना अडचण आली. कृपया पुन्हा प्रयत्न करा.'
+      : 'Could not complete screenshot reading. Please try again.')
   );
 }
 
@@ -224,6 +237,7 @@ const DonationViewInner: React.FC = () => {
   const screenshotInputRef = useRef<HTMLInputElement>(null);
   const previewCloseBtnRef = useRef<HTMLButtonElement>(null);
   const screenshotCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const network = useNetworkStatus();
   const ocrAbortRef = useRef<AbortController | null>(null);
   const ocrRunIdRef = useRef(0);
   const pdfGeneratingRef = useRef(false);
@@ -416,11 +430,11 @@ const DonationViewInner: React.FC = () => {
         setOcrErrorMsg(describeOcrError(code, language));
       }
     } finally {
-      if (ocrRunIdRef.current === runId) {
+      if (mountedRef.current && ocrRunIdRef.current === runId) {
         ocrAbortRef.current = null;
-      }
-      if (screenshotInputRef.current) {
-        screenshotInputRef.current.value = '';
+        if (screenshotInputRef.current) {
+          screenshotInputRef.current.value = '';
+        }
       }
     }
   };
@@ -514,6 +528,7 @@ const DonationViewInner: React.FC = () => {
         paymentTime: ocrResult.data.paymentTime,
         paymentDateTime: ocrResult.data.paymentDateTime,
         isTestSample: validation.mode === 'dev_test',
+        beneficiaryUnverified: validation.beneficiaryUnverified,
       });
 
       if (!mountedRef.current) return;
@@ -528,17 +543,22 @@ const DonationViewInner: React.FC = () => {
         generatedAtIst: generated.generatedAtIst,
         filename: generated.filename,
         isTest: validation.mode === 'dev_test',
+        beneficiaryUnverified: generated.beneficiaryUnverified,
         pdfBlob: generated.blob,
         previewUrl: nextPreviewUrl,
       });
       setShowPreviewModal(true);
-    } catch {
+    } catch (err) {
       if (mountedRef.current) {
-        setPdfError(
-          language === 'mr'
-            ? 'PDF पोच तयार करताना अडचण आली. कृपया पुन्हा प्रयत्न करा.'
-            : 'Unable to generate PDF acknowledgement. Please try again.'
-        );
+        if (err instanceof DonationAckAllocationError) {
+          setPdfError(language === 'mr' ? err.messageMr : err.messageEn);
+        } else {
+          setPdfError(
+            language === 'mr'
+              ? 'PDF पोच तयार करताना अडचण आली. कृपया पुन्हा प्रयत्न करा.'
+              : 'Unable to generate PDF acknowledgement. Please try again.'
+          );
+        }
       }
     } finally {
       pdfGeneratingRef.current = false;
@@ -764,6 +784,20 @@ const DonationViewInner: React.FC = () => {
                         : 'JPG / PNG / WebP · Max 10 MB · On-device English + Marathi OCR'}
                     </p>
                   </div>
+
+                  {!network.isOnline && (
+                    <div
+                      role="status"
+                      className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2 leading-relaxed"
+                    >
+                      <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        {language === 'mr'
+                          ? 'तुम्ही सध्या ऑफलाइन आहात. स्क्रीनशॉट वाचण्यासाठी (OCR) इंटरनेट कनेक्शन आवश्यक आहे; मात्र स्कॅन पूर्ण झाल्यावर PDF पोच ऑफलाइनही तयार करता येते.'
+                          : 'You are currently offline. Internet connectivity is required for screenshot scanning (OCR), while PDF acknowledgement generation remains available offline once scanned.'}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Ephemeral Thumbnail Preview of Uploaded Payment Screenshot (click to zoom) */}
                   {screenshotPreviewUrl && (
@@ -1131,6 +1165,33 @@ const DonationViewInner: React.FC = () => {
                       </div>
                     </div>
 
+                    {classifyDonationBeneficiary(
+                      ocrResult.data.beneficiaryName,
+                      DONATION_OFFICIAL_CONFIG
+                    ) === 'unverified_missing' && (
+                      <div
+                        role="alert"
+                        className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 text-xs sm:text-sm text-amber-950 flex items-start gap-2.5"
+                      >
+                        <AlertTriangle
+                          className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="font-extrabold leading-snug">
+                            {language === 'mr'
+                              ? 'चेतावणी: लाभार्थ्याची पडताळणी झालेली नाही (तात्पुरती पोच)'
+                              : 'Warning: Beneficiary Unverified (Provisional Acknowledgement Only)'}
+                          </p>
+                          <p className="text-xs text-amber-900 leading-relaxed">
+                            {language === 'mr'
+                              ? 'स्क्रीनशॉटमध्ये अधिकृत लाभार्थ्याचे नाव स्पष्ट आढळले नाही. तयार होणाऱ्या PDF पोचपावतीवरही ही चेतावणी नमूद केली जाईल. ही बँक पडताळणी नसून दरबारकडून स्वतंत्रपणे खात्री केली जाईल.'
+                              : 'The official beneficiary name could not be confirmed from this screenshot. The generated PDF will carry an explicit Beneficiary Unverified warning. This does not imply bank verification.'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     {/* User-Entered Donor Name & City */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-3 border-t border-orange-100">
                       <div className="space-y-1 min-w-0">
@@ -1316,6 +1377,13 @@ const DonationViewInner: React.FC = () => {
                                   ? 'तात्पुरता स्थानिक क्रम (केंद्रीय अधिकृत क्रमांक नाही) · पेमेंट पुष्टी नसून केवळ पोच आहे.'
                                   : 'Device-local provisional sequence (not centralized) · Payment Unverified — subject to official Darbar confirmation.'}
                             </p>
+                            {receipt.beneficiaryUnverified && (
+                              <p className="text-[11px] font-bold text-amber-900 leading-snug">
+                                {language === 'mr'
+                                  ? 'चेतावणी: लाभार्थ्याची पडताळणी झालेली नाही (तात्पुरती पोच — बँक पडताळणी नाही).'
+                                  : 'Warning: Beneficiary Unverified — provisional only (not bank-verified).'}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -1398,6 +1466,13 @@ const DonationViewInner: React.FC = () => {
                     ? 'हा केवळ या डिव्हाइसवरील तात्पुरता क्रम आहे; केंद्रीय अधिकृत पावती क्रमांक नाही.'
                     : 'Device-local provisional sequence — not an official centralized receipt number.'}
                 </p>
+                {receipt.beneficiaryUnverified && (
+                  <p className="text-[10px] font-bold text-amber-900 leading-snug">
+                    {language === 'mr'
+                      ? 'चेतावणी: लाभार्थ्याची पडताळणी झालेली नाही (बँक पडताळणी नाही).'
+                      : 'Warning: Beneficiary Unverified — not bank-verified.'}
+                  </p>
+                )}
               </div>
               <button
                 ref={previewCloseBtnRef}

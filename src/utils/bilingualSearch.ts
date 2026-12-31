@@ -381,14 +381,18 @@ export interface SearchableIndex {
   canonicalWords: Set<string>;
 }
 
-const MAX_SEARCH_INDEX_CACHE = 1200;
+const MAX_SEARCH_INDEX_CACHE = 3072;
 const searchIndexCache = new Map<string, SearchableIndex>();
 
-/** Pre-normalize text fields for fast repeated scoring (bounded cache avoids re-transliterating per keystroke). */
+/** Pre-normalize text fields for fast repeated scoring (bounded LRU cache avoids re-transliterating per keystroke across 2026–2028). */
 export function buildSearchIndex(fields: (string | number | null | undefined)[]): SearchableIndex {
   const joined = fields.filter(v => v !== null && v !== undefined && String(v).trim() !== '').join(' ');
   const cached = searchIndexCache.get(joined);
-  if (cached) return cached;
+  if (cached) {
+    searchIndexCache.delete(joined);
+    searchIndexCache.set(joined, cached);
+    return cached;
+  }
 
   const norm = normalizeRawText(joined);
   const compact = norm.replace(/\s+/g, '');

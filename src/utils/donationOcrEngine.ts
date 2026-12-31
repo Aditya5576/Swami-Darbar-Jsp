@@ -562,31 +562,64 @@ export async function runOnDeviceDonationOcr(
     signal?: AbortSignal;
     onProgress?: (update: OcrProgressUpdate) => void;
     timeoutMs?: number;
+    /** Optional dependency overrides solely for deterministic lifecycle unit tests. */
+    _deps?: {
+      decodeImage?: (f: File) => Promise<{ canvas: HTMLCanvasElement; width: number; height: number }>;
+      loadTesseract?: () => Promise<unknown>;
+    };
   } = {}
 ): Promise<DonationOcrParseResult> {
   if (options.signal?.aborted) {
     throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
   }
 
-  options.onProgress?.({ status: 'validating', progress: 5 });
-  const { canvas } = await decodeImageToCanvas(file);
-
-  const workerRef: { current: import('tesseract.js').Worker | null } = { current: null };
   let aborted = false;
   let timedOut = false;
-  let workerErrorDetail: unknown = null;
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-  let handleAbortRef: (() => void) | null = null;
+  let settled = false;
+
+  const isOfflineNow = () =>
+    typeof navigator !== 'undefined' && navigator.onLine === false;
 
   const rejectWithAbort = (code: 'cancelled' | 'timeout') =>
     Object.assign(new Error(code), { code });
 
+  const isInactive = () => aborted || timedOut || settled || Boolean(options.signal?.aborted);
+
+  const checkActive = () => {
+    if (isInactive()) {
+      throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
+    }
+  };
+
+  const emitProgress = (update: OcrProgressUpdate) => {
+    if (isInactive()) return;
+    options.onProgress?.(update);
+  };
+
+  emitProgress({ status: 'validating', progress: 5 });
+  const decodeFn = options._deps?.decodeImage ?? decodeImageToCanvas;
+  const { canvas } = await decodeFn(file);
+  if (options.signal?.aborted) {
+    clearCanvas(canvas);
+    throw rejectWithAbort('cancelled');
+  }
+
+  const workerRef: { current: import('tesseract.js').Worker | null } = { current: null };
+  let workerErrorDetail: unknown = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let handleAbortRef: (() => void) | null = null;
+
+  const terminateActiveWorker = () => {
+    const active = workerRef.current;
+    if (!active) return Promise.resolve();
+    workerRef.current = null;
+    return Promise.resolve(active.terminate()).catch(() => {});
+  };
+
   const abortPromise = new Promise<never>((_, reject) => {
     const handleAbort = () => {
       aborted = true;
-      if (workerRef.current) {
-        void workerRef.current.terminate().catch(() => {});
-      }
+      void terminateActiveWorker();
       reject(rejectWithAbort('cancelled'));
     };
     handleAbortRef = handleAbort;
@@ -600,9 +633,7 @@ export async function runOnDeviceDonationOcr(
     const limitMs = options.timeoutMs ?? OCR_TIMEOUT_MS;
     timeoutId = setTimeout(() => {
       timedOut = true;
-      if (workerRef.current) {
-        void workerRef.current.terminate().catch(() => {});
-      }
+      void terminateActiveWorker();
       reject(rejectWithAbort('timeout'));
     }, limitMs);
   });
@@ -612,64 +643,130 @@ export async function runOnDeviceDonationOcr(
     oemEnum: typeof import('tesseract.js').OEM,
     langs: string | string[]
   ) => {
-    const origin =
+    checkActive();
+    const rawOrigin =
       typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-    const w = await createWorkerFn(langs, oemEnum.LSTM_ONLY, {
-      workerPath: `${origin}/ocr/worker.min.js`,
-      corePath: `${origin}/ocr/core`,
-      langPath: `${origin}/ocr/lang`,
-      gzip: true,
-      workerBlobURL: false,
-      cacheMethod: 'none',
-      errorHandler: err => {
-        workerErrorDetail = err;
-      },
-      logger: msg => {
-        if (aborted || timedOut || options.signal?.aborted) return;
-        const p = typeof msg.progress === 'number' ? Math.max(0, Math.min(1, msg.progress)) : 0;
-        if (msg.status === 'recognizing text') {
-          options.onProgress?.({ status: 'recognizing', progress: Math.round(40 + p * 50) });
-        } else {
-          options.onProgress?.({ status: 'loading_engine', progress: Math.round(15 + p * 24) });
-        }
-      },
-    });
+    const origin = rawOrigin && rawOrigin !== 'null' ? rawOrigin : '';
+    let w: import('tesseract.js').Worker;
+    try {
+      w = await createWorkerFn(langs, oemEnum.LSTM_ONLY, {
+        workerPath: `${origin}/ocr/worker.min.js`,
+        corePath: `${origin}/ocr/core`,
+        langPath: `${origin}/ocr/lang`,
+        gzip: true,
+        workerBlobURL: false,
+        cacheMethod: 'none',
+        errorHandler: err => {
+          workerErrorDetail = err;
+        },
+        logger: msg => {
+          if (isInactive()) return;
+          const p = typeof msg.progress === 'number' ? Math.max(0, Math.min(1, msg.progress)) : 0;
+          if (msg.status === 'recognizing text') {
+            emitProgress({ status: 'recognizing', progress: Math.round(40 + p * 50) });
+          } else {
+            emitProgress({ status: 'loading_engine', progress: Math.round(15 + p * 24) });
+          }
+        },
+      });
+    } catch (initErr) {
+      if (isInactive()) {
+        throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
+      }
+      if (isOfflineNow()) {
+        throw Object.assign(new Error('offline'), { code: 'offline' });
+      }
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        const msg = initErr instanceof Error ? initErr.message : String(initErr);
+        console.warn('[OCR] Worker initialization failed:', msg);
+      }
+      throw Object.assign(new Error('engine_assets_unavailable'), {
+        code: 'engine_assets_unavailable',
+        cause: initErr,
+      });
+    }
+    // Critical race guard: if cancelled/timed out/settled while createWorker was resolving,
+    // immediately terminate the newly created worker so it can never leak as an orphan.
+    if (isInactive()) {
+      await Promise.resolve(w.terminate()).catch(() => {});
+      throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
+    }
     return w;
   };
 
+  type TesseractLike = {
+    createWorker?: typeof import('tesseract.js').createWorker;
+    OEM?: typeof import('tesseract.js').OEM;
+    PSM?: typeof import('tesseract.js').PSM;
+    default?: unknown;
+  };
+
+  const resolveTesseractExports = (mod: unknown) => {
+    let cursor: unknown = mod;
+    for (let depth = 0; depth < 4 && cursor && (typeof cursor === 'object' || typeof cursor === 'function'); depth += 1) {
+      const candidate = cursor as TesseractLike;
+      if (typeof candidate.createWorker === 'function' && candidate.OEM && candidate.PSM) {
+        return {
+          createWorkerFn: candidate.createWorker,
+          oemEnum: candidate.OEM,
+          psmEnum: candidate.PSM,
+        };
+      }
+      cursor = candidate.default;
+    }
+    return null;
+  };
+
+  const loadTesseractWithRetry = async (): Promise<unknown> => {
+    if (options._deps?.loadTesseract) {
+      return options._deps.loadTesseract();
+    }
+    try {
+      return await import('tesseract.js');
+    } catch (firstErr) {
+      checkActive();
+      if (isOfflineNow()) throw firstErr;
+      // Single retry recovers from transient chunk / dev pre-bundle refresh hiccups.
+      return import('tesseract.js');
+    }
+  };
+
   const runWork = async (): Promise<DonationOcrParseResult> => {
-    options.onProgress?.({ status: 'loading_engine', progress: 15 });
-    const rawModule = (await import('tesseract.js')) as unknown as {
-      createWorker?: typeof import('tesseract.js').createWorker;
-      OEM?: typeof import('tesseract.js').OEM;
-      PSM?: typeof import('tesseract.js').PSM;
-      default?: {
-        createWorker?: typeof import('tesseract.js').createWorker;
-        OEM?: typeof import('tesseract.js').OEM;
-        PSM?: typeof import('tesseract.js').PSM;
-      };
-    };
+    emitProgress({ status: 'loading_engine', progress: 15 });
+    let rawModule: unknown;
+    try {
+      rawModule = await loadTesseractWithRetry();
+    } catch (loadErr) {
+      checkActive();
+      if (isOfflineNow()) {
+        throw Object.assign(new Error('offline'), { code: 'offline' });
+      }
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        const msg = loadErr instanceof Error ? loadErr.message : String(loadErr);
+        console.warn('[OCR] Module import failed:', msg);
+      }
+      throw Object.assign(new Error('engine_load_failed'), { code: 'engine_load_failed', cause: loadErr });
+    }
+    checkActive();
 
-    const createWorkerFn =
-      typeof rawModule.createWorker === 'function'
-        ? rawModule.createWorker
-        : rawModule.default?.createWorker;
-    const oemEnum = rawModule.OEM ?? rawModule.default?.OEM;
-    const psmEnum = rawModule.PSM ?? rawModule.default?.PSM;
-
-    if (typeof createWorkerFn !== 'function' || !oemEnum || !psmEnum) {
+    const resolved = resolveTesseractExports(rawModule);
+    if (!resolved) {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[OCR] Loaded module did not expose createWorker/OEM/PSM exports');
+      }
       throw Object.assign(new Error('engine_load_failed'), { code: 'engine_load_failed' });
     }
-    if (aborted || timedOut || options.signal?.aborted) {
-      throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
-    }
+    const { createWorkerFn, oemEnum, psmEnum } = resolved;
+    checkActive();
 
     // Pass 1: English-only LSTM (dramatically sharper ₹/digit/date/UTR recognition on UPI screenshots)
-    workerRef.current = await makeWorker(createWorkerFn, oemEnum, 'eng');
-    if (workerErrorDetail) throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
-    if (aborted || timedOut || options.signal?.aborted) {
+    const engWorker = await makeWorker(createWorkerFn, oemEnum, 'eng');
+    if (isInactive()) {
+      await Promise.resolve(engWorker.terminate()).catch(() => {});
       throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
     }
+    workerRef.current = engWorker;
+    if (workerErrorDetail) throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
 
     const themeKind = classifyScreenshotTheme(canvas);
     const invertPass1 = themeKind === 'dark';
@@ -705,19 +802,21 @@ export async function runOnDeviceDonationOcr(
           },
         };
       }
-      if (workerRef.current) {
-        await workerRef.current.terminate().catch(() => {});
-        workerRef.current = null;
+      await terminateActiveWorker();
+      checkActive();
+      emitProgress({ status: 'recognizing', progress: 88 });
+      const marWorker = await makeWorker(createWorkerFn, oemEnum, ['eng', 'mar']);
+      if (isInactive()) {
+        await Promise.resolve(marWorker.terminate()).catch(() => {});
+        throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
       }
-      options.onProgress?.({ status: 'recognizing', progress: 88 });
-      workerRef.current = await makeWorker(createWorkerFn, oemEnum, ['eng', 'mar']);
+      workerRef.current = marWorker;
       if (workerErrorDetail) {
         throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
       }
-      if (aborted || timedOut || options.signal?.aborted) {
-        throw rejectWithAbort(timedOut ? 'timeout' : 'cancelled');
-      }
-      const marRun = await workerRef.current.recognize(pass1Canvas, {}, { text: true });
+      checkActive();
+      const marRun = await marWorker.recognize(pass1Canvas, {}, { text: true });
+      checkActive();
       if (workerErrorDetail) {
         throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
       }
@@ -810,7 +909,7 @@ export async function runOnDeviceDonationOcr(
         boostContrast: false,
         softPreserve: themeKind === 'dark',
       });
-      options.onProgress?.({ status: 'recognizing', progress: 42 });
+      emitProgress({ status: 'recognizing', progress: 42 });
       const firstRun = await workerRef.current.recognize(pass1Canvas, {}, { text: true, blocks: true });
       if (workerErrorDetail) throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
       if (aborted || timedOut || options.signal?.aborted) {
@@ -822,7 +921,7 @@ export async function runOnDeviceDonationOcr(
 
       // Immediately stop on failed / pending / cancelled / refunded screenshots
       if (firstParsed.status === 'failed_or_pending') {
-        options.onProgress?.({ status: 'parsing', progress: 98 });
+        emitProgress({ status: 'parsing', progress: 98 });
         return firstParsed;
       }
 
@@ -852,7 +951,7 @@ export async function runOnDeviceDonationOcr(
       // STILL run the mandatory fail-closed Marathi status safety check before returning `ready`!
       if (afterPass1.status === 'ready' && afterPass1.amountMeta?.explicitCurrency) {
         const safeResult = await runMandatoryMarathiSafetyCheck(afterPass1);
-        options.onProgress?.({ status: 'parsing', progress: 98 });
+        emitProgress({ status: 'parsing', progress: 98 });
         return safeResult;
       }
 
@@ -862,7 +961,7 @@ export async function runOnDeviceDonationOcr(
         boostContrast: true,
       });
       await workerRef.current.setParameters({ tessedit_pageseg_mode: psmEnum.AUTO }).catch(() => {});
-      options.onProgress?.({ status: 'recognizing', progress: 68 });
+      emitProgress({ status: 'recognizing', progress: 68 });
       const secondRun = await workerRef.current.recognize(pass2Canvas, {}, { text: true, blocks: true });
       if (workerErrorDetail) throw Object.assign(new Error('worker_error'), { code: 'worker_error' });
       if (aborted || timedOut || options.signal?.aborted) {
@@ -873,7 +972,7 @@ export async function runOnDeviceDonationOcr(
       collectedPasses.push(secondParsed);
 
       if (secondParsed.status === 'failed_or_pending') {
-        options.onProgress?.({ status: 'parsing', progress: 98 });
+        emitProgress({ status: 'parsing', progress: 98 });
         return secondParsed;
       }
 
@@ -912,7 +1011,7 @@ export async function runOnDeviceDonationOcr(
           const bannerParsed = parseDonationOcrText(bannerAmountRun.data.text || '');
           collectedPasses.push(bannerParsed);
           if (bannerParsed.status === 'failed_or_pending') {
-            options.onProgress?.({ status: 'parsing', progress: 98 });
+            emitProgress({ status: 'parsing', progress: 98 });
             return bannerParsed;
           }
           if (!cropVerified) {
@@ -957,7 +1056,7 @@ export async function runOnDeviceDonationOcr(
           const heroParsed = parseDonationOcrText(heroRun.data.text || '');
           collectedPasses.push(heroParsed);
           if (heroParsed.status === 'failed_or_pending') {
-            options.onProgress?.({ status: 'parsing', progress: 98 });
+            emitProgress({ status: 'parsing', progress: 98 });
             return heroParsed;
           }
           if (!cropVerified) {
@@ -989,7 +1088,7 @@ export async function runOnDeviceDonationOcr(
         reconciled = await runMandatoryMarathiSafetyCheck(reconciled);
       }
 
-      options.onProgress?.({ status: 'parsing', progress: 98 });
+      emitProgress({ status: 'parsing', progress: 98 });
       return reconciled;
     } finally {
       clearCanvas(pass1Canvas);
@@ -998,7 +1097,9 @@ export async function runOnDeviceDonationOcr(
   };
 
   try {
-    return await Promise.race([runWork(), abortPromise]);
+    const result = await Promise.race([runWork(), abortPromise]);
+    checkActive();
+    return result;
   } catch (err) {
     if (aborted || options.signal?.aborted) {
       throw rejectWithAbort('cancelled');
@@ -1008,8 +1109,12 @@ export async function runOnDeviceDonationOcr(
     }
     const existingCode = (err as { code?: string })?.code;
     if (existingCode) throw err;
+    if (isOfflineNow()) {
+      throw Object.assign(new Error('offline'), { code: 'offline' });
+    }
     throw Object.assign(new Error('ocr_failed'), { code: 'ocr_failed' });
   } finally {
+    settled = true;
     if (options.signal && handleAbortRef) {
       options.signal.removeEventListener('abort', handleAbortRef);
       handleAbortRef = null;
@@ -1018,10 +1123,7 @@ export async function runOnDeviceDonationOcr(
       clearTimeout(timeoutId);
       timeoutId = null;
     }
-    if (workerRef.current) {
-      await workerRef.current.terminate().catch(() => {});
-      workerRef.current = null;
-    }
+    await terminateActiveWorker();
     clearCanvas(canvas);
   }
 }

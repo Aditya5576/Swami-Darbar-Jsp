@@ -17,6 +17,15 @@ import {
   Info,
 } from 'lucide-react';
 import { getDattaJayantiScheduleByDate } from '../data/dattaJayanti2026';
+import { get2027MuhuratsForMonth } from '../data/calendar2027Data';
+import { SacredPothiIcon } from './icons/DevotionalIcons';
+
+export function isParayanDay(day: DayData): boolean {
+  return day.festivals.some(f => {
+    const combined = `${f.title} ${f.titleEn} ${f.description || ''}`.toLowerCase();
+    return combined.includes('पारायण') || combined.includes('parayan');
+  });
+}
 
 interface CalendarViewProps {
   currentYear: number;
@@ -25,6 +34,7 @@ interface CalendarViewProps {
   onChangeMonth: (m: number) => void;
   onSelectDay: (day: DayData) => void;
   selectedDateStr?: string;
+  todayInfoOverride?: ReturnType<typeof getTodayDateInfo>;
 }
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
@@ -34,6 +44,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onChangeMonth,
   onSelectDay,
   selectedDateStr,
+  todayInfoOverride,
 }) => {
   const { language, t, getDayName, getMonthName, formatDate } = useLanguage();
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -42,8 +53,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const meta = useMemo(() => getMonthMeta(currentMonth, currentYear), [currentMonth, currentYear]);
   const grid = useMemo(() => getMonthGrid(currentMonth, currentYear), [currentMonth, currentYear]);
-  const todayInfo = useMemo(() => getTodayDateInfo(), []);
+  const fallbackTodayInfo = useMemo(() => getTodayDateInfo(), []);
+  const todayInfo = todayInfoOverride ?? fallbackTodayInfo;
   const isDecember2026 = currentYear === 2026 && currentMonth === 12;
+  const muhurats2027 = useMemo(
+    () => (currentYear === 2027 ? get2027MuhuratsForMonth(currentMonth) : []),
+    [currentYear, currentMonth]
+  );
 
   // Active highlighted day in preview card
   const daysInMonth = useMemo(
@@ -53,9 +69,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const activePreviewDay = useMemo(
     () =>
       daysInMonth.find(d => d.date === selectedDateStr) ||
-      daysInMonth.find(d => d.date === todayInfo.dateStr) ||
+      (todayInfo.isSupported ? daysInMonth.find(d => d.date === todayInfo.dateStr) : undefined) ||
       daysInMonth[0],
-    [daysInMonth, selectedDateStr, todayInfo.dateStr]
+    [daysInMonth, selectedDateStr, todayInfo.dateStr, todayInfo.isSupported]
   );
 
   const handlePrevMonth = () => {
@@ -63,7 +79,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     if (currentMonth > 1) {
       onChangeMonth(currentMonth - 1);
     } else {
-      if (currentYear > 2025) {
+      if (currentYear > 2026) {
         onChangeYear(currentYear - 1);
         onChangeMonth(12);
       } else {
@@ -77,7 +93,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     if (currentMonth < 12) {
       onChangeMonth(currentMonth + 1);
     } else {
-      if (currentYear < 2030) {
+      if (currentYear < 2028) {
         onChangeYear(currentYear + 1);
         onChangeMonth(1);
       } else {
@@ -108,13 +124,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       ? 'month-slide-prev'
       : 'nav-transition-fade';
 
-  // Filtered days for the readable List / Agenda view
-  const filteredListDays = daysInMonth.filter(d => {
-    if (listFilter === 'all') return true;
-    if (listFilter === 'festivals') return d.festivals.length > 0 || d.isSwamiSpecial;
-    if (listFilter === 'vrats') return d.isEkadashi || d.isSankashti || d.isPournima || d.isAmavasya;
-    return true;
-  });
+  // Filtered days for the readable List / Agenda view (memoized so grid-mode renders skip it)
+  const filteredListDays = useMemo(() => {
+    if (viewMode !== 'list') return [];
+    return daysInMonth.filter(d => {
+      if (listFilter === 'all') return true;
+      if (listFilter === 'festivals') return d.festivals.length > 0 || d.isSwamiSpecial;
+      if (listFilter === 'vrats') return d.isEkadashi || d.isSankashti || d.isPournima || d.isAmavasya;
+      return true;
+    });
+  }, [daysInMonth, listFilter, viewMode]);
 
   return (
     <div className="space-y-3.5 sm:space-y-5 max-w-full">
@@ -233,14 +252,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <span className="truncate">"{meta.headerQuote}"</span>
         </p>
 
-        {/* Estimated Panchang Disclosure for Non-2026 Years (AUD-01) */}
+        {/* Estimated Panchang Disclosure for Non-Curated Years */}
         {meta.isEstimated && (
           <div className="mt-2.5 rounded-xl bg-amber-50/90 border border-amber-200 px-3 py-2 flex items-start gap-2 text-[11px] font-medium text-amber-950 leading-snug">
             <Info className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
             <span>
               {language === 'mr'
-                ? `${currentYear} पंचांग अंदाजित आहे (२०२६ प्रमाणित जयसिंगपूर पंचांग आहे). एकादशी, संकष्टी व प्रमुख व्रतांसाठी स्थानिक पंचांग तपासावे.`
-                : `${currentYear} uses estimated Panchang dates (2026 is curated Jaysingpur Panchang). Confirm exact Ekadashi, Sankashti & major vrat dates locally.`}
+                ? `${currentYear} पंचांग अंदाजित आहे (२०२६ व २०२७ प्रमाणित जयसिंगपूर दरबार पंचांग आहेत). एकादशी, संकष्टी व प्रमुख व्रतांसाठी स्थानिक पंचांग तपासावे.`
+                : `${currentYear} uses estimated Panchang dates (2026 & 2027 are curated Jaysingpur Darbar Panchang). Confirm exact Ekadashi, Sankashti & major vrat dates locally.`}
             </span>
           </div>
         )}
@@ -296,7 +315,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   );
                 }
 
-                const isToday = day.date === todayInfo.dateStr;
+                const isToday = todayInfo.isSupported && day.date === todayInfo.dateStr;
                 const isSelected = selectedDateStr === day.date;
                 const hasSavedNote = hasSavedDayNote(day.date);
                 const dattaEntry = day.isDattaJayantiSaptah
@@ -344,13 +363,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 // Clean, unclipped Marathi Tithi
                 const tithiLabel = day.tithi;
                 const hasFestival = day.festivals.length > 0;
+                const hasParayan = isParayanDay(day);
+                const eventLabels: string[] = [];
+                if (dattaEntry) eventLabels.push(dattaEntry.mainRitualMr);
+                if (day.isSwamiSpecial && !dattaEntry) eventLabels.push(language === 'mr' ? 'स्वामी / दरबार विशेष' : 'Swami / Darbar Special');
+                if (hasParayan) eventLabels.push(language === 'mr' ? 'पारायण' : 'Parayan');
 
                 return (
                   <button
                     key={day.date}
                     type="button"
                     onClick={() => onSelectDay(day)}
-                    aria-label={`${day.dayOfMonth} ${getMonthName(meta.monthNumber)}, ${day.tithi}${dattaEntry ? `, ${dattaEntry.mainRitualMr}` : ''}`}
+                    aria-label={`${day.dayOfMonth} ${getMonthName(meta.monthNumber)}, ${day.tithi}${eventLabels.length ? `, ${eventLabels.join(', ')}` : ''}`}
                     className={`relative flex flex-col justify-between p-1.5 sm:p-2 min-h-[60px] xs:min-h-[66px] sm:min-h-[82px] lg:min-h-[88px] min-w-0 rounded-xl sm:rounded-2xl border text-left transition-all duration-150 active:scale-95 overflow-hidden cursor-pointer ${cellBg}`}
                   >
                     {/* Top Row: Date Number & Auspicious Indicators */}
@@ -359,7 +383,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {day.dayOfMonth}
                       </span>
 
-                      {/* Auspicious Icons */}
+                      {/* Auspicious Icons (respectful Swami/Darbar, Parayan, Ekadashi, Moon phases; multi-event safe) */}
                       <div className="flex items-center gap-0.5 shrink-0">
                         {day.isDattaJayantiSaptah ? (
                           <span
@@ -368,29 +392,44 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                                 ? 'bg-amber-300 text-rose-950'
                                 : 'bg-rose-700 text-white'
                             }`}
-                            title="श्रीदत्त जयंती सप्ताह"
+                            title={language === 'mr' ? 'श्रीदत्त जयंती सप्ताह' : 'Datta Jayanti Saptah'}
                           >
                             ॐ
                           </span>
                         ) : day.isSwamiSpecial ? (
-                          <span className="w-3.5 h-3.5 rounded-full bg-orange-600 text-white flex items-center justify-center text-[8px] font-black" title="स्वामी विशेष">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full bg-orange-600 text-white flex items-center justify-center text-[8px] font-black"
+                            title={language === 'mr' ? 'स्वामी / दरबार विशेष' : 'Swami / Darbar Special'}
+                          >
                             ॐ
                           </span>
                         ) : null}
+                        {hasParayan && (
+                          <span
+                            className={`w-3.5 h-3.5 rounded flex items-center justify-center ${
+                              isMainDattaJayanti
+                                ? 'bg-amber-200/90 text-rose-950'
+                                : 'bg-amber-100 text-amber-800 border border-amber-300/80'
+                            }`}
+                            title={language === 'mr' ? 'पारायण' : 'Parayan'}
+                          >
+                            <SacredPothiIcon className="w-2.5 h-2.5" aria-hidden="true" />
+                          </span>
+                        )}
                         {day.isEkadashi && day.isDattaJayantiSaptah && (
-                          <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0" title="एकादशी" />
+                          <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0" title={language === 'mr' ? 'एकादशी' : 'Ekadashi'} />
                         )}
                         {day.isPournima && (
-                          <span className="text-[10px] leading-none" title="पौर्णिमा">🌕</span>
+                          <span className="text-[10px] leading-none" title={language === 'mr' ? 'पौर्णिमा' : 'Pournima'}>{'\u{1F315}'}</span>
                         )}
                         {day.isAmavasya && (
-                          <span className="text-[10px] leading-none" title="अमावास्या">🌑</span>
+                          <span className="text-[10px] leading-none" title={language === 'mr' ? 'अमावास्या' : 'Amavasya'}>{'\u{1F311}'}</span>
                         )}
-                        {hasFestival && !day.isSwamiSpecial && !day.isPournima && !day.isAmavasya && (
-                          <span className="w-2.5 h-2.5 rounded-full bg-orange-600 ring-1 ring-amber-300" title="सण / उत्सव" />
+                        {hasFestival && !day.isSwamiSpecial && !day.isPournima && !day.isAmavasya && !hasParayan && (
+                          <span className="w-2.5 h-2.5 rounded-full bg-orange-500 ring-1 ring-amber-200" title={language === 'mr' ? 'सण / उत्सव' : 'Festival'} />
                         )}
                         {hasSavedNote && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-600" title="नोंद" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-blue-600" title={language === 'mr' ? 'नोंद' : 'Note'} />
                         )}
                       </div>
                     </div>
@@ -523,12 +562,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   language
                 );
                 return (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-1.5 text-xs">
+                  <div className="grid grid-cols-2 gap-1.5 text-xs">
                     <div className="p-2 rounded-xl bg-orange-50/70 border border-orange-100 flex items-center gap-1.5 min-w-0">
                       <Sunrise className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                       <div className="min-w-0 flex-1">
                         <p className="text-[9px] text-slate-500 font-medium leading-none">{t('sunrise')}</p>
-                        <p className="font-bold text-slate-900 mt-0.5 text-[11px] truncate whitespace-nowrap">
+                        <p className="font-bold text-slate-900 mt-0.5 text-[11px] whitespace-nowrap tabular-nums">
                           {formatSunriseSunset(activePreviewDay.sunrise, false, language)}
                         </p>
                       </div>
@@ -538,25 +577,30 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <Sunset className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                       <div className="min-w-0 flex-1">
                         <p className="text-[9px] text-slate-500 font-medium leading-none">{t('sunset')}</p>
-                        <p className="font-bold text-slate-900 mt-0.5 text-[11px] truncate whitespace-nowrap">
+                        <p className="font-bold text-slate-900 mt-0.5 text-[11px] whitespace-nowrap tabular-nums">
                           {formatSunriseSunset(activePreviewDay.sunset, true, language)}
                         </p>
                       </div>
                     </div>
 
-                    <div className="p-2 rounded-xl bg-red-50/70 border border-red-200 flex items-center gap-1.5 min-w-0">
+                    <div className="col-span-2 sm:col-span-1 lg:col-span-2 p-2 rounded-xl bg-red-50/70 border border-red-200 flex items-center gap-1.5 min-w-0">
                       <Clock className="w-3.5 h-3.5 text-red-600 shrink-0" />
                       <div className="min-w-0 flex-1">
                         <p className="text-[9px] text-red-700 font-bold leading-none">{t('rahuKaal')}</p>
-                        <p className="font-black text-red-950 mt-0.5 text-[11px] truncate whitespace-nowrap">{previewRahu.start}</p>
+                        <p
+                          className="font-black text-red-950 mt-0.5 text-[11px] leading-snug whitespace-normal break-words tabular-nums"
+                          title={previewRahu.formattedRange}
+                        >
+                          {previewRahu.formattedRange}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="p-2 rounded-xl bg-orange-50/70 border border-orange-100 flex items-center gap-1.5 min-w-0">
+                    <div className="col-span-2 sm:col-span-1 lg:col-span-2 p-2 rounded-xl bg-orange-50/70 border border-orange-100 flex items-center gap-1.5 min-w-0">
                       <Moon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                       <div className="min-w-0 flex-1">
                         <p className="text-[9px] text-slate-500 font-medium leading-none">{t('nakshatra')}</p>
-                        <p className="font-bold text-slate-900 mt-0.5 text-[11px] truncate whitespace-nowrap">{activePreviewDay.nakshatra}</p>
+                        <p className="font-bold text-slate-900 mt-0.5 text-[11px] leading-snug whitespace-normal break-words">{activePreviewDay.nakshatra}</p>
                       </div>
                     </div>
                   </div>
@@ -599,6 +643,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
 
               <div className="inline-flex items-center gap-1.5">
+                <span className="w-3.5 h-3.5 rounded bg-amber-100 text-amber-800 border border-amber-300/80 flex items-center justify-center shrink-0">
+                  <SacredPothiIcon className="w-2.5 h-2.5" aria-hidden="true" />
+                </span>
+                <span className="text-amber-950">{language === 'mr' ? 'पारायण' : 'Parayan'}</span>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-purple-600 shrink-0" />
                 <span className="text-purple-950">{t('legendEkadashi')}</span>
               </div>
@@ -609,16 +660,57 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
 
               <div className="inline-flex items-center gap-1.5">
-                <span className="text-[11px] shrink-0 leading-none">🌕</span>
+                <span className="text-[11px] shrink-0 leading-none">{'\u{1F315}'}</span>
                 <span className="text-amber-950">{t('legendPournima')}</span>
               </div>
 
               <div className="inline-flex items-center gap-1.5">
-                <span className="text-[11px] shrink-0 leading-none">🌑</span>
+                <span className="text-[11px] shrink-0 leading-none">{'\u{1F311}'}</span>
                 <span className="text-slate-900">{t('legendAmavasya')}</span>
               </div>
             </div>
           </div>
+
+          {/* Official 2027 6-Category Printed Shubh Muhurat Card */}
+          {muhurats2027.length > 0 && (
+            <div className="rounded-2xl sm:rounded-3xl bg-white p-3.5 sm:p-4 shadow-2xs border border-amber-200/90 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-amber-100 pb-2">
+                <h4 className="text-xs sm:text-sm font-black text-orange-950">
+                  {language === 'mr'
+                    ? 'शुभ मुहूर्त (दरबार दिनदर्शिका २०२७)'
+                    : 'Shubh Muhurats (Darbar Calendar 2027)'}
+                </h4>
+                <span className="text-[10px] font-bold text-amber-800 whitespace-nowrap">
+                  {language === 'mr' ? '६ प्रकार' : '6 Categories'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5 text-xs">
+                {muhurats2027.map(item => (
+                  <div
+                    key={item.key}
+                    className="rounded-xl bg-amber-50/55 border border-amber-100 px-2.5 py-2 flex items-start justify-between gap-2"
+                  >
+                    <span className="font-bold text-orange-950 shrink-0">
+                      {language === 'mr' ? item.labelMr : item.labelEn}
+                    </span>
+                    <span className={`text-right leading-snug ${item.status === 'listed' ? 'font-semibold text-slate-800 tabular-nums' : 'text-slate-500 italic'}`}>
+                      {item.status === 'listed'
+                        ? (language === 'mr'
+                            ? item.days.map(n => String(n).replace(/[0-9]/g, ch => '०१२३४५६७८९'[Number(ch)])).join(', ')
+                            : item.days.join(', '))
+                        : item.status === 'missing_or_unreadable'
+                        ? (language === 'mr'
+                            ? 'मूळ दिनदर्शिकेत उपलब्ध नाही'
+                            : 'Unavailable in source')
+                        : (language === 'mr'
+                            ? (item.provenance === 'verified' ? 'या महिन्यात नाहीत (सत्यापित)' : 'या महिन्यात नाहीत')
+                            : (item.provenance === 'verified' ? 'None this month (verified)' : 'None this month'))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           </div>
         </div>
       )}
@@ -651,7 +743,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           {/* Scrollable Day-by-Day Cards */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
             {filteredListDays.map(d => {
-              const isToday = d.date === todayInfo.dateStr;
+              const isToday = todayInfo.isSupported && d.date === todayInfo.dateStr;
               const dattaEntry = d.isDattaJayantiSaptah ? getDattaJayantiScheduleByDate(d.date) : null;
               return (
                 <div
@@ -711,9 +803,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               {language === 'mr' ? 'स्वामी विशेष' : 'Swami Special'}
                             </span>
                           ) : null}
+                          {isParayanDay(d) && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-black whitespace-nowrap inline-flex items-center gap-0.5">
+                              <SacredPothiIcon className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                              <span>{language === 'mr' ? 'पारायण' : 'Parayan'}</span>
+                            </span>
+                          )}
                           {d.isEkadashi && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white text-[9px] font-black whitespace-nowrap">
-                              {language === 'mr' ? 'एकादशी' : 'Ekadashi'}
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-white text-[9px] font-black whitespace-nowrap ${
+                                d.festivals.some(f => f.title.includes('भागवत एकादशी'))
+                                  ? 'bg-indigo-700'
+                                  : 'bg-purple-600'
+                              }`}
+                            >
+                              {d.festivals.some(f => f.title.includes('भागवत एकादशी'))
+                                ? (language === 'mr' ? 'भागवत एकादशी' : 'Bhagwat Ekadashi')
+                                : (language === 'mr' ? 'एकादशी' : 'Ekadashi')}
                             </span>
                           )}
                           {d.isSankashti && (

@@ -31,9 +31,8 @@ import {
   formatJapaNumber,
   loadJapaFeedbackPrefs,
   loadJapaProgress,
-  saveJapaCount,
+  persistJapaTransitionAtomic,
   saveJapaFeedbackPrefs,
-  saveTotalMalas,
 } from '../utils/japaStorage';
 import {
   Volume2,
@@ -73,14 +72,23 @@ export type NityaSevaViewId =
   | 'aarti'
   | 'charan_seva';
 
+export interface SevaLaunchDetail {
+  stotraId?: string;
+  mantraId?: string;
+  aartiDocId?: string;
+  aartiSectionIndex?: number;
+}
+
 interface NityaSevaViewProps {
   onOpenOfflineVault?: () => void;
   initialTab?: NityaSevaViewId;
+  launchDetail?: SevaLaunchDetail;
 }
 
 export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
   onOpenOfflineVault,
   initialTab = 'home',
+  launchDetail,
 }) => {
   const { language, t } = useLanguage();
   const network = useNetworkStatus();
@@ -269,31 +277,41 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
   };
 
   const handleBeadClick = () => {
-    const next = computeJapaIncrement(japaCountRef.current, totalMalasRef.current);
+    const prev = { japaCount: japaCountRef.current, totalMalas: totalMalasRef.current };
+    const next = computeJapaIncrement(prev.japaCount, prev.totalMalas);
 
-    // 1. Commit authoritative count immediately (before optional audio/haptics)
-    japaCountRef.current = next.japaCount;
-    totalMalasRef.current = next.totalMalas;
-    lastCompletedUndoRef.current = next.lastCompletedMalaUndoable;
-    setJapaCount(next.japaCount);
-    setTotalMalas(next.totalMalas);
-    setLastCompletedUndoable(next.lastCompletedMalaUndoable);
-    setBeadPulseCount(k => k + 1);
-    setShowResetConfirm(false);
+    // 1. Persist atomically across legacy keys + recovery journal so partial failures
+    //    never lose or duplicate completed malas.
+    const tx = persistJapaTransitionAtomic(prev, {
+      japaCount: next.japaCount,
+      totalMalas: next.totalMalas,
+    });
 
-    // 2. Persist immediately and report any storage errors honestly
-    const countRes = saveJapaCount(next.japaCount);
-    if (!countRes.ok) {
-      setJapaStorageWarning(formatStorageWarning(countRes));
-    } else if (next.completedMala) {
-      const malasRes = saveTotalMalas(next.totalMalas);
-      setJapaStorageWarning(malasRes.ok ? null : formatStorageWarning(malasRes));
-    } else {
-      setJapaStorageWarning(null);
+    // When storage is genuinely unavailable (e.g., private browsing), keep session-only counting;
+    // when a real partial/quota write rolls back disk state on a mala boundary, keep UI aligned
+    // with the safely persisted state so subsequent taps cannot silently overwrite or lose a mala.
+    const rollbackUiOnBoundary = !tx.ok && tx.rolledBack && tx.errorType !== 'unavailable' && next.completedMala;
+    const effectiveCount = rollbackUiOnBoundary ? tx.state.japaCount : next.japaCount;
+    const effectiveMalas = rollbackUiOnBoundary ? tx.state.totalMalas : next.totalMalas;
+    const effectiveCompleted = next.completedMala && !rollbackUiOnBoundary;
+    const effectiveUndoable = rollbackUiOnBoundary ? false : next.lastCompletedMalaUndoable;
+
+    japaCountRef.current = effectiveCount;
+    totalMalasRef.current = effectiveMalas;
+    lastCompletedUndoRef.current = effectiveUndoable;
+    setJapaCount(effectiveCount);
+    setTotalMalas(effectiveMalas);
+    setLastCompletedUndoable(effectiveUndoable);
+    if (!rollbackUiOnBoundary) {
+      setBeadPulseCount(k => k + 1);
     }
+    setShowResetConfirm(false);
+    setJapaStorageWarning(
+      tx.ok ? null : formatStorageWarning({ ok: false, errorType: tx.errorType })
+    );
 
-    // 3. Optional non-blocking haptic feedback (sound removed from Japa Mala)
-    if (next.completedMala) {
+    // 2. Optional non-blocking haptic feedback (sound removed from Japa Mala)
+    if (effectiveCompleted) {
       if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current);
       setShowCelebration(true);
       celebrationTimerRef.current = window.setTimeout(() => {
@@ -306,7 +324,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
           navigator.vibrate([45, 50, 75]);
         }
       } catch {}
-    } else {
+    } else if (!rollbackUiOnBoundary) {
       try {
         if (feedbackPrefs.vibrate && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
           navigator.vibrate(15);
@@ -316,12 +334,25 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
   };
 
   const handleUndoBead = () => {
-    const res = computeJapaUndo(
-      japaCountRef.current,
-      totalMalasRef.current,
-      lastCompletedUndoRef.current
-    );
+    const prev = { japaCount: japaCountRef.current, totalMalas: totalMalasRef.current };
+    const res = computeJapaUndo(prev.japaCount, prev.totalMalas, lastCompletedUndoRef.current);
     if (!res.applied) return;
+
+    const tx = persistJapaTransitionAtomic(prev, {
+      japaCount: res.japaCount,
+      totalMalas: res.totalMalas,
+    });
+    const rollbackUiOnBoundary = !tx.ok && tx.rolledBack && tx.errorType !== 'unavailable' && res.revertedMala;
+    if (rollbackUiOnBoundary) {
+      setJapaStorageWarning(formatStorageWarning({ ok: false, errorType: tx.errorType }));
+      showTemporaryFeedback(
+        language === 'mr'
+          ? 'स्टोरेज त्रुटीमुळे माळ पूर्ववत करता आली नाही — सुरक्षित स्थिती कायम आहे.'
+          : 'Could not undo mala due to a storage error — saved count remains intact.',
+        3000
+      );
+      return;
+    }
 
     japaCountRef.current = res.japaCount;
     totalMalasRef.current = res.totalMalas;
@@ -338,16 +369,9 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
       setShowCelebration(false);
     }
 
-    const countRes = saveJapaCount(res.japaCount);
-    let malasRes: StorageWriteResult = { ok: true };
-    if (res.revertedMala) {
-      malasRes = saveTotalMalas(res.totalMalas);
-    }
-    if (!countRes.ok || !malasRes.ok) {
-      setJapaStorageWarning(formatStorageWarning(!countRes.ok ? countRes : malasRes));
-    } else {
-      setJapaStorageWarning(null);
-    }
+    setJapaStorageWarning(
+      tx.ok ? null : formatStorageWarning({ ok: false, errorType: tx.errorType })
+    );
 
     showTemporaryFeedback(
       res.revertedMala
@@ -362,25 +386,32 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
   };
 
   const handleExecuteReset = (resetAll = false) => {
-    japaCountRef.current = 0;
+    const prev = { japaCount: japaCountRef.current, totalMalas: totalMalasRef.current };
+    const next = { japaCount: 0, totalMalas: resetAll ? 0 : prev.totalMalas };
+    const tx = persistJapaTransitionAtomic(prev, next);
+    setShowResetConfirm(false);
+
+    if (!tx.ok && tx.rolledBack && tx.errorType !== 'unavailable' && resetAll) {
+      setJapaStorageWarning(formatStorageWarning({ ok: false, errorType: tx.errorType }));
+      showTemporaryFeedback(
+        language === 'mr'
+          ? 'स्टोरेज त्रुटीमुळे रिसेट होऊ शकले नाही — तुमची माळ संख्या सुरक्षित आहे.'
+          : 'Could not reset due to a storage error — your saved malas remain intact.',
+        3500
+      );
+      return;
+    }
+
+    japaCountRef.current = next.japaCount;
+    totalMalasRef.current = next.totalMalas;
     lastCompletedUndoRef.current = false;
-    setJapaCount(0);
+    setJapaCount(next.japaCount);
+    setTotalMalas(next.totalMalas);
     setLastCompletedUndoable(false);
     setShowCelebration(false);
 
-    const countRes = saveJapaCount(0);
-    let malasRes: StorageWriteResult = { ok: true };
-    if (resetAll) {
-      totalMalasRef.current = 0;
-      setTotalMalas(0);
-      malasRes = saveTotalMalas(0);
-    }
-    setShowResetConfirm(false);
-
-    const writeFailed = !countRes.ok || !malasRes.ok;
-    if (writeFailed) {
-      const failedRes = !countRes.ok ? countRes : malasRes;
-      setJapaStorageWarning(formatStorageWarning(failedRes));
+    if (!tx.ok) {
+      setJapaStorageWarning(formatStorageWarning({ ok: false, errorType: tx.errorType }));
       showTemporaryFeedback(
         language === 'mr'
           ? 'स्क्रीनवरील संख्या ० झाली, पण डिव्हाइस स्टोरेजमध्ये सेव्ह होऊ शकली नाही.'
@@ -644,18 +675,23 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
           </div>
 
       {activeTab === 'stotra_sangrah' ? (
-        <StotraSangrahView />
+        <StotraSangrahView initialStotraId={launchDetail?.stotraId} />
       ) : activeTab === 'mantra_vibhag' ? (
-        <MantraVibhagReader />
+        <MantraVibhagReader
+          initialMantraId={launchDetail?.mantraId}
+          onBackToSeva={() => openSevaView('home')}
+        />
       ) : activeTab === 'aarti' ? (
         <DevotionalDocumentReader
           documents={allAartiDocuments}
           sectionLabelMr="आरती संग्रह"
           sectionLabelEn="Aarti Sangrah"
-          initialDocId={allAartiDocuments[0]?.id}
+          initialDocId={launchDetail?.aartiDocId || allAartiDocuments[0]?.id}
+          initialSectionIndex={launchDetail?.aartiSectionIndex}
           enableSearch
           searchPlaceholderMr="आरती शोधा (उदा. अन्नपूर्णा, स्वामी, गणपती)"
           searchPlaceholderEn="Search Aartis (e.g. Annapurna, Swami, गणपती)"
+          onBack={() => openSevaView('home')}
         />
       ) : activeTab === 'charan_seva' ? (
         <DevotionalDocumentReader
@@ -663,6 +699,7 @@ export const NityaSevaView: React.FC<NityaSevaViewProps> = ({
           sectionLabelMr="चरण सेवा"
           sectionLabelEn="Charan Seva"
           initialDocId={DARBAR_CHARAN_SEVA_DOCUMENT.id}
+          onBack={() => openSevaView('home')}
         />
       ) : activeTab === 'bhajan_videos' ? (
         <SwamiVideosView onOpenOfflineVault={onOpenOfflineVault} />

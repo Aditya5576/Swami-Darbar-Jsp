@@ -79,6 +79,8 @@ import {
   CALENDAR_PRECACHE_CACHE_NAME,
   CALENDAR_PRECACHE_SNAPSHOT_URL,
   CORE_CALENDAR_PRECACHE_URLS,
+  OFFLINE_SEVA_CORE_URLS,
+  cleanupObsoleteOfflineCacheEntries,
   OfflineVaultError,
   classifyOfflineVaultError,
   formatOfflineVaultError,
@@ -89,11 +91,13 @@ import {
 import {
   JAPA_COUNT_KEY,
   JAPA_FEEDBACK_PREFS_KEY,
+  JAPA_STATE_JOURNAL_KEY,
   TOTAL_MALAS_KEY,
   computeJapaIncrement,
   computeJapaUndo,
   loadJapaFeedbackPrefs,
   loadJapaProgress,
+  persistJapaTransitionAtomic,
   saveJapaCount,
   saveJapaFeedbackPrefs,
   saveJapaProgress,
@@ -164,9 +168,11 @@ import {
   generateLocalAcknowledgementId,
 } from './currencyWords';
 import {
+  classifyDonationBeneficiary,
   describeOcrRejectionReason,
   detectTransactionFailureStatus,
   evaluateMarathiSafetyPass,
+  isWrongBeneficiaryDetected,
   parseDonationOcrText,
   reconcileDonationOcrPasses,
   sanitizeUntrustedText,
@@ -176,15 +182,27 @@ import {
 import {
   classifyScreenshotThemeFromLumaSamples,
   hasRupeeDoubleBarSignature,
+  runOnDeviceDonationOcr,
 } from './donationOcrEngine';
 import {
   DONATION_ACK_DAILY_SEQ_STORAGE_KEY,
+  DONATION_ACK_IDB_NAME,
+  DONATION_ACK_RESERVATIONS_KEY,
+  DonationAckAllocationError,
+  commitDonationAckAtomic,
   commitDonationAckNumber,
+  commitDonationAckReservation,
   formatDonationAckNumber,
   formatPaymentDateToDDMMYY,
+  migrateLegacyAckStorageAtomic,
   parseDonationAckSequence,
   peekNextDonationAckNumber,
+  releaseDonationAckAtomic,
+  releaseDonationAckReservation,
+  reserveDonationAckAtomic,
+  reserveDonationAckNumber,
   resetInMemoryAckCounterForTests,
+  withDonationAckLock,
 } from './donationAckNumber';
 import { DayDetailsModal } from '../components/DayDetailsModal';
 import { SearchModal } from '../components/SearchModal';
@@ -249,10 +267,10 @@ function createMemoryStorage(): Storage {
 }
 
 // ============================================================================
-// 1. MULTI-YEAR CALENDAR & PANCHANG EXHAUSTIVE MATRIX (2025-2030)
+// 1. MULTI-YEAR CALENDAR & PANCHANG EXHAUSTIVE MATRIX (2026-2028)
 // ============================================================================
-describe('Multi-Year Calendar & Panchang Exhaustive Matrix (2025-2030)', () => {
-  it('validates every single day across all 6 supported years (72 months, 2,191 days)', () => {
+describe('Multi-Year Calendar & Panchang Exhaustive Matrix (2026-2028)', () => {
+  it('validates every single day across all 3 supported years (36 months, 1,096 days)', () => {
     let totalDays = 0;
 
     for (const year of SUPPORTED_YEARS) {
@@ -289,7 +307,7 @@ describe('Multi-Year Calendar & Panchang Exhaustive Matrix (2025-2030)', () => {
           assert.ok(day.marathiDayName && day.marathiDayName.trim().length > 0, `Empty marathiDayName on ${day.date}`);
           assert.equal(
             Boolean(day.isEstimated),
-            year !== 2026,
+            year !== 2026 && year !== 2027,
             `isEstimated flag mismatch on ${day.date}`
           );
           yearTotal++;
@@ -300,7 +318,7 @@ describe('Multi-Year Calendar & Panchang Exhaustive Matrix (2025-2030)', () => {
       assert.equal(yearTotal, expectedYearTotal, `Year ${year} should have ${expectedYearTotal} days`);
     }
 
-    assert.equal(totalDays, 2191, '2025..2030 inclusive should contain exactly 2,191 days (1 leap year: 2028)');
+    assert.equal(totalDays, 1096, '2026..2028 inclusive should contain exactly 1,096 days (1 leap year: 2028)');
   });
 
   it('computes Rahu Kaal cleanly for all 7 weekdays in Marathi and English and handles bad inputs', () => {
@@ -329,7 +347,9 @@ describe('Multi-Year Calendar & Panchang Exhaustive Matrix (2025-2030)', () => {
     const mrCompoundHits = searchYear('लक्ष्मीपूजन', 2026);
     assert.ok(mrCompoundHits.some(d => d.date === '2026-11-08'));
 
-    const estHits = searchYear('Ekadashi', 2027);
+    const curated2027Hits = searchYear('Ekadashi', 2027);
+    assert.ok(curated2027Hits.length > 0 && curated2027Hits.every(d => d.isEstimated === false));
+    const estHits = searchYear('Ekadashi', 2028);
     assert.ok(estHits.length > 0 && estHits.every(d => d.isEstimated === true));
   });
 });
@@ -484,7 +504,11 @@ describe('Notification Message Builder', () => {
     assert.ok(!mrVerified.title.includes('अंदाजित'));
     assert.ok(!enVerified.title.includes('Estimated'));
 
-    const estimatedDay = getDayByDate('2027-04-03');
+    const curated2027Day = getDayByDate('2027-04-03');
+    assert.ok(curated2027Day);
+    assert.equal(curated2027Day.isEstimated, false);
+
+    const estimatedDay = getDayByDate('2028-04-03');
     assert.ok(estimatedDay);
     assert.equal(estimatedDay.isEstimated, true);
     const mrEst = buildTodayNotificationMessage(estimatedDay, 'mr');
@@ -872,7 +896,8 @@ describe('React Full Component Render Smoke Suite (MR & EN)', () => {
 
   it('renders every primary view, modal, and utility component cleanly in both Marathi and English', () => {
     const verifiedDay = getDayByDate('2026-04-03')!;
-    const estimatedDay = getDayByDate('2027-04-03')!;
+    const estimatedDay = getDayByDate('2028-04-03')!;
+    const curated2027Day = getDayByDate('2027-08-02')!;
     const noop = () => {};
 
     for (const lang of ['mr', 'en'] as const) {
@@ -955,15 +980,44 @@ describe('React Full Component Render Smoke Suite (MR & EN)', () => {
       assert.ok(dayModal2026.includes('aria-labelledby="day-details-title"'));
       assert.ok(dayModal2026.includes('id="day-details-title"'));
 
-      const dayModal2027 = renderWithLang(
+      const dayModal2028 = renderWithLang(
         lang,
         React.createElement(DayDetailsModal, { day: estimatedDay, onClose: noop })
       );
       assert.ok(
         lang === 'mr'
-          ? dayModal2027.includes('अंदाजित पंचांग')
-          : dayModal2027.includes('Estimated Panchang'),
-        `DayDetailsModal (${lang}) must show estimated notice for 2027`
+          ? dayModal2028.includes('अंदाजित पंचांग')
+          : dayModal2028.includes('Estimated Panchang'),
+        `DayDetailsModal (${lang}) must show estimated notice for 2028`
+      );
+
+      const dayModal2027 = renderWithLang(
+        lang,
+        React.createElement(DayDetailsModal, { day: curated2027Day, onClose: noop })
+      );
+      assert.ok(
+        lang === 'mr'
+          ? dayModal2027.includes('अभिजित मुहूर्त') && dayModal2027.includes('खंडग्रास सूर्यग्रहण')
+          : dayModal2027.includes('Abhijit Muhurat') && dayModal2027.includes('Partial Solar Eclipse'),
+        `DayDetailsModal (${lang}) must show curated 2027 Abhijit Muhurat & eclipse note for Aug 2, 2027`
+      );
+
+      const calHtml2027 = renderWithLang(
+        lang,
+        React.createElement(CalendarView, {
+          currentYear: 2027,
+          currentMonth: 9,
+          onChangeYear: noop,
+          onChangeMonth: noop,
+          onSelectDay: noop,
+          selectedDateStr: '2027-09-15',
+        })
+      );
+      assert.ok(
+        lang === 'mr'
+          ? calHtml2027.includes('शुभ मुहूर्त') && calHtml2027.includes('मूळ दिनदर्शिकेत उपलब्ध नाही') && !calHtml2027.includes('2025') && !calHtml2027.includes('2029') && !calHtml2027.includes('2030')
+          : calHtml2027.includes('Shubh Muhurats') && calHtml2027.includes('Unavailable in source') && !calHtml2027.includes('2025') && !calHtml2027.includes('2029') && !calHtml2027.includes('2030'),
+        `CalendarView (${lang}) must show 2027 6-category Muhurat card, honest unavailable Sep Bhumi Pujan status, and only 2026–2028 years`
       );
 
       // SearchModal: ARIA check + estimated year disclosure
@@ -979,6 +1033,7 @@ describe('React Full Component Render Smoke Suite (MR & EN)', () => {
       assert.ok(searchModal2027.includes('role="dialog"'));
       assert.ok(searchModal2027.includes('aria-labelledby="search-modal-title"'));
       assert.ok(searchModal2027.includes('id="search-modal-title"'));
+      assert.ok(!searchModal2027.includes('Estimated') && !searchModal2027.includes('अंदाजित'), 'SearchModal must NOT show estimated banner for curated 2027');
 
       // NotificationModal: ARIA check + best-effort disclosure
       const notifHtml = renderWithLang(
@@ -1258,7 +1313,7 @@ describe('Post-Splash Publish Update Popup & Faster Splash Timing', () => {
     assert.equal(hasUnreadRelease(freshUser), false);
 
     // 2. Existing user who dismissed an older release key receives the new popup once
-    for (const oldKey of ['2.5.0:build-1', '2.6.0:local', '2.6.0:dev', '2.6.0:build-1700000000']) {
+    for (const oldKey of ['2.5.0:build-1', '2.6.0:local', '2.6.0:dev', '2.6.0:build-1700000000', '2.6.0:2026-12-25-mp062-update']) {
       const upgradingUser = createMemoryStorage();
       upgradingUser.setItem(RELEASE_SEEN_STORAGE_KEY, oldKey);
       assert.equal(hasUnreadRelease(upgradingUser), true, `Old key ${oldKey} must trigger new release popup`);
@@ -1305,10 +1360,17 @@ describe('Post-Splash Publish Update Popup & Faster Splash Timing', () => {
 
     const mrHtml = renderModalWithLang('mr');
     const enHtml = renderModalWithLang('en');
-    assert.ok(mrHtml.includes('नवीन ग्रंथ संग्रह') && mrHtml.includes('दुर्गा सप्तशती') && mrHtml.includes('मल्हारी सप्तशती'));
-    assert.ok(mrHtml.includes('अन्नपूर्णा आरती') && mrHtml.includes('रुद्राक्ष जपमाळ'));
-    assert.ok(enHtml.includes('New Sacred Books') && enHtml.includes('Durga Saptashati') && enHtml.includes('Malhari Saptashati'));
-    assert.ok(enHtml.includes('Annapurna Aarti') && enHtml.includes('Rudraksha Japa Mala'));
+    assert.ok(mrHtml.includes('अधिकृत २०२७ दिनदर्शिका') && mrHtml.includes('दिनदर्शिका व सण विभाग सुधारणा'));
+    assert.ok(mrHtml.includes('ग्रंथ व सुलभ वाचन नेव्हिगेशन') && mrHtml.includes('केंद्र सेवा व दर्शन गॅलरी'));
+    assert.ok(mrHtml.includes('श्री माता अन्नपूर्णा योजना') && mrHtml.includes('ऑफलाईन, बॅकअप, जप व देणगी'));
+    assert.ok(mrHtml.includes('जुने उघडलेले टॅब बंद करून पुन्हा उघडा'));
+    assert.ok(enHtml.includes('Official 2027 Darbar Calendar') && enHtml.includes('Calendar &amp; Festivals UI Improvements'));
+    assert.ok(enHtml.includes('Granth &amp; Reader Navigation') && enHtml.includes('Kendra Services &amp; Gallery'));
+    assert.ok(enHtml.includes('Shri Mata Annapurna Yojana') && enHtml.includes('Offline, Backup, Japa &amp; Donation'));
+    assert.ok(enHtml.includes('close and reopen open tabs'));
+    // Deferred detailed Panchang and cancelled direct UPI must not be announced in v2.7.0
+    assert.ok(!/date\s*panchang|drik\s*panchang|ghabaad|bhadra|rashi\s*pravesha|astronomy\s*engine|direct\s*upi|mp090/i.test(enHtml));
+    assert.ok(!/तपशीलवार पंचांग|घाबाद|भद्रा|राशी प्रवेश/.test(mrHtml));
     assert.ok(!enHtml.includes('14 sacred Stotras'), 'Stale v2.6.0 Stotra count must not reappear');
     // Zero repetitive generic labels inside feature blocks
     assert.ok(!enHtml.includes('>Upgraded<') && !enHtml.includes('>Solved<') && !enHtml.includes('>Updated<'));
@@ -2466,10 +2528,10 @@ describe('Shree Datta Jayanti Saptah 2026 (Dec 16–24, 2026)', () => {
     }
 
     assert.equal(GURUPITH_INFO.aartiTimings.length, 6, 'Expected 6 updated daily Aarti & Seva timings');
-    assert.equal(GURUPITH_INFO.aartiTimings[0].timeEn, '5:30 AM');
+    assert.equal(GURUPITH_INFO.aartiTimings[0].timeEn, '5:00 AM–5:30 AM');
     assert.equal(GURUPITH_INFO.aartiTimings[1].timeEn, '8:00 AM');
     assert.equal(GURUPITH_INFO.aartiTimings[2].timeEn, '10:30 AM');
-    assert.equal(GURUPITH_INFO.aartiTimings[3].timeEn, '5:00 PM');
+    assert.equal(GURUPITH_INFO.aartiTimings[3].timeEn, '2:00 PM–3:00 PM');
     assert.equal(GURUPITH_INFO.aartiTimings[4].timeEn, '6:30 PM');
     assert.equal(GURUPITH_INFO.aartiTimings[5].timeEn, '8:15 PM');
 
@@ -2592,28 +2654,56 @@ describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
     assert.ok(mrHtml.includes('कॅलेंडर प्री-कॅश करा (Pre-cache)'), 'OfflineVaultModal (mr) must render Pre-cache button');
     assert.ok(enHtml.includes('Pre-cache Core Calendar Data'), 'OfflineVaultModal (en) must render Pre-cache button');
 
-    // Mock Cache Storage & fetch to test precacheCoreCalendarData() end-to-end
-    const store = new Map<string, Response>();
-    const fakeCache = {
-      async put(req: string, res: Response) {
-        store.set(req, res);
-      },
-      async match(req: string) {
-        return store.get(req);
-      },
+    // Mock Cache Storage & fetch to test precacheCoreCalendarData() end-to-end (MP074-E: no 1.33 MiB duplicate snapshot)
+    const stores = new Map<string, Map<string, Response>>();
+    const getStore = (name: string) => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      return stores.get(name)!;
     };
+    const makeFakeCache = (name: string) => {
+      const m = getStore(name);
+      return {
+        async put(req: string, res: Response) {
+          m.set(req, res);
+        },
+        async match(req: string) {
+          return m.get(req);
+        },
+        async delete(req: string) {
+          return m.delete(req);
+        },
+        async keys() {
+          return Array.from(m.keys()).map(u => ({ url: `https://example.local${u}` }));
+        },
+      };
+    };
+    // Seed an obsolete snapshot to verify automatic cleanup
+    getStore(CALENDAR_PRECACHE_CACHE_NAME).set(
+      CALENDAR_PRECACHE_SNAPSHOT_URL,
+      new Response(JSON.stringify({ legacy: true }), { status: 200 })
+    );
+    const fakeCache = makeFakeCache(CALENDAR_PRECACHE_CACHE_NAME);
     const origCaches = (globalThis as Record<string, unknown>).caches;
     const origFetch = globalThis.fetch;
 
     Object.defineProperty(globalThis, 'caches', {
       configurable: true,
       value: {
+        async keys() {
+          return Array.from(stores.keys());
+        },
         async open(name: string) {
-          assert.equal(name, CALENDAR_PRECACHE_CACHE_NAME);
-          return fakeCache;
+          return makeFakeCache(name);
+        },
+        async delete(name: string) {
+          return stores.delete(name);
         },
         async match(req: string) {
-          return store.get(req);
+          for (const m of stores.values()) {
+            const hit = m.get(req);
+            if (hit) return hit;
+          }
+          return undefined;
         },
       },
     });
@@ -2625,23 +2715,17 @@ describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
         progressSteps.push({ pct, step });
       });
 
-      assert.equal(report.status, 'ready', 'precacheCoreCalendarData should report ready when snapshot and all assets refresh');
+      assert.equal(report.status, 'ready', 'precacheCoreCalendarData should report ready when all bundled data and assets verify');
       assert.equal(report.cacheStorageAvailable, true);
-      assert.equal(report.calendarDaysCached, 365, 'Must cache all 365 days of 2026');
-      assert.equal(report.dattaSaptahDaysCached, 9, 'Must cache all 9 Datta Jayanti Saptah days');
+      assert.equal(report.calendarDaysCached, 1096, 'Must verify all 1,096 days across 2026–2028');
+      assert.equal(report.dattaSaptahDaysCached, 9, 'Must verify all 9 Datta Jayanti Saptah days');
       assert.equal(report.refreshedAssetsCount, CORE_CALENDAR_PRECACHE_URLS.length);
       assert.equal(report.missingUrls.length, 0);
       assert.ok(report.precachedAt, 'precachedAt timestamp must be recorded');
       assert.ok(progressSteps.some(s => s.step === 'done' && s.pct === 100));
 
       const snapshotRes = await fakeCache.match(CALENDAR_PRECACHE_SNAPSHOT_URL);
-      assert.ok(snapshotRes, 'Core calendar JSON snapshot must exist in Cache Storage');
-      const snapshotJson = JSON.parse(await snapshotRes.text());
-      assert.equal(snapshotJson.year, 2026);
-      assert.equal(snapshotJson.totalDays, 365);
-      assert.equal(snapshotJson.months.length, 12);
-      assert.equal(snapshotJson.dattaJayantiSaptah.length, 9);
-      assert.equal(snapshotJson.aartiTimings.length, 6);
+      assert.equal(snapshotRes, undefined, 'Obsolete 1.33 MiB calendar JSON snapshot must NOT be written and legacy copy must be purged');
     } finally {
       if (origCaches === undefined) {
         delete (globalThis as Record<string, unknown>).caches;
@@ -2651,18 +2735,35 @@ describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
       globalThis.fetch = origFetch;
     }
 
-    // Verify public/sw-custom.js handles PRECACHE_CORE_CALENDAR cleanly
+    // Verify public/sw-custom.js handles PRECACHE_CORE_CALENDAR cleanly & prunes legacy snapshot/duplicates
     const swCode = readProjectFile('public/sw-custom.js');
     const listeners: Record<string, (ev: unknown) => void> = {};
-    const swStore = new Map<string, Response>();
-    const swCache = {
-      async put(u: string, r: Response) {
-        swStore.set(u, r);
-      },
-      async match(u: string) {
-        return swStore.get(u);
-      },
+    const swCachesMap = new Map<string, Map<string, Response>>();
+    const getSwMap = (name: string) => {
+      if (!swCachesMap.has(name)) swCachesMap.set(name, new Map());
+      return swCachesMap.get(name)!;
     };
+    const makeSwCache = (name: string) => {
+      const m = getSwMap(name);
+      return {
+        async put(u: string, r: Response) {
+          m.set(u, r);
+        },
+        async match(u: string) {
+          return m.get(u);
+        },
+        async delete(u: string) {
+          return m.delete(u);
+        },
+        async keys() {
+          return Array.from(m.keys()).map(u => ({ url: u }));
+        },
+      };
+    };
+    getSwMap(CALENDAR_PRECACHE_CACHE_NAME).set(
+      CALENDAR_PRECACHE_SNAPSHOT_URL,
+      new Response('legacy-snap', { status: 200 })
+    );
     const sandbox = {
       self: {
         addEventListener(type: string, fn: (ev: unknown) => void) {
@@ -2672,11 +2773,21 @@ describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
         clients: { matchAll: async () => [] },
       },
       caches: {
-        async open() {
-          return swCache;
+        async keys() {
+          return Array.from(swCachesMap.keys());
+        },
+        async open(name: string) {
+          return makeSwCache(name);
+        },
+        async delete(name: string) {
+          return swCachesMap.delete(name);
         },
         async match(u: string) {
-          return swStore.get(u);
+          for (const m of swCachesMap.values()) {
+            const hit = m.get(u);
+            if (hit) return hit;
+          }
+          return undefined;
         },
       },
       fetch: async () => new Response('cached-ok', { status: 200 }),
@@ -2712,6 +2823,11 @@ describe('Fast Low-Network Loading & Smooth Navigation Transitions', () => {
     assert.equal((swReply as Record<string, unknown>).ok, true);
     assert.equal((swReply as Record<string, unknown>).refreshedCount, 2, 'SW should only cache safe same-origin URLs');
     assert.equal((swReply as Record<string, unknown>).totalCount, 2);
+    assert.equal(
+      getSwMap(CALENDAR_PRECACHE_CACHE_NAME).has(CALENDAR_PRECACHE_SNAPSHOT_URL),
+      false,
+      'SW must prune obsolete calendar JSON snapshot'
+    );
   });
 
   it('wires directional GPU-composited tab transitions, sliding BottomNav indicator, intent prefetching, and reduced-motion support', () => {
@@ -3355,7 +3471,7 @@ describe('M02.02 Personal Backup/Restore, Offline Vault Safety & Dynamic Ekadash
     assert.ok(appSrc.includes('storageRevision'));
   });
 
-  it('derives annual Ekadashi count dynamically from selected year across supported years 2025–2030', () => {
+  it('derives annual Ekadashi count dynamically from selected year across supported years 2026–2028 without false 2027 estimate banner', () => {
     const origLocalStorage = (globalThis as Record<string, unknown>).localStorage;
     const origWindow = (globalThis as Record<string, unknown>).window;
     const mem = createMemoryStorage();
@@ -3365,7 +3481,8 @@ describe('M02.02 Personal Backup/Restore, Offline Vault Safety & Dynamic Ekadash
     try {
       for (const year of SUPPORTED_YEARS) {
         const expectedCount = getAnnualEkadashiCount(year);
-        assert.ok(expectedCount >= 24 && expectedCount <= 26, `Unexpected Ekadashi count ${expectedCount} for ${year}`);
+        const maxExpected = year === 2027 ? 28 : 26;
+        assert.ok(expectedCount >= 24 && expectedCount <= maxExpected, `Unexpected Ekadashi count ${expectedCount} for ${year}`);
 
         for (const lang of ['mr', 'en'] as const) {
           mem.setItem('swami_app_lang', lang);
@@ -3379,6 +3496,10 @@ describe('M02.02 Personal Backup/Restore, Offline Vault Safety & Dynamic Ekadash
               })
             )
           );
+          assert.ok(!html.includes('2025') && !html.includes('2029') && !html.includes('2030'), `FestivalsView must only list 2026–2028`);
+          if (year === 2027) {
+            assert.ok(!html.includes('astronomical estimates') && !html.includes('अंदाजित खगोलीय'), `FestivalsView (${lang}) must NOT show estimated banner for curated 2027`);
+          }
           if (lang === 'en') {
             assert.ok(
               html.includes(`Ekadashi (${expectedCount})`),
@@ -4212,10 +4333,13 @@ describe('Master Prompt 010 Consolidated Technical Reliability', () => {
       const calOnlineReport = await precacheCoreCalendarData();
       assert.equal(calOnlineReport.status, 'ready');
       assert.equal(calOnlineReport.swNotified, false, 'Timed-out SW postMessage must report swNotified=false');
+      assert.equal(calOnlineReport.calendarDaysCached, 1096);
       assert.equal(await calStore.get('/')?.clone().text(), 'cal-v2-/');
-      const snapJson = JSON.parse(await calStore.get(CALENDAR_PRECACHE_SNAPSHOT_URL)!.clone().text());
-      assert.equal(snapJson.version, '2026-core-v1');
-      assert.ok(!Number.isNaN(Date.parse(snapJson.cachedAt)));
+      assert.equal(
+        calStore.has(CALENDAR_PRECACHE_SNAPSHOT_URL),
+        false,
+        'MP074-E: obsolete duplicate calendar JSON snapshot must not be recreated on refresh'
+      );
 
       // 5. Verify no automatic page reloads that interrupt Japa, reading, playback, or notes
       const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main.tsx'), 'utf8');
@@ -4614,8 +4738,8 @@ describe('M04.01 Kendra Redesign, Donation V1 & Krupasindhu Abhyasika', () => {
     assert.ok(serverSrc.includes("res.removeHeader('Content-Encoding')"));
     assert.ok(!serverSrc.includes('dev-private-qr'), 'Must never expose an unauthenticated server route for personal QR');
 
-    // OCR engine handles Vite dev pre-bundled CJS default export, worker errorHandler & timeout
-    assert.ok(ocrEngineSrc.includes('rawModule.default?.createWorker'));
+    // OCR engine handles Vite dev/prod pre-bundled CJS default export (including nested wrappers), worker errorHandler & timeout
+    assert.ok(ocrEngineSrc.includes('resolveTesseractExports'));
     assert.ok(ocrEngineSrc.includes('errorHandler'));
     assert.ok(ocrEngineSrc.includes('OCR_TIMEOUT_MS'));
 
@@ -4955,7 +5079,7 @@ describe('M04.01-R5 Strict 4-Field OCR Consensus, Feathered Receipt Watermark, C
     assert.ok(donationViewSrc.includes("'Payment Date'"));
     assert.ok(donationViewSrc.includes("'Payment Time'"));
 
-    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(appSrc.includes("NAV_TRANSITION_CLASS = 'nav-transition-fade'"));
     assert.ok(!appSrc.includes('nav-transition-forward'), 'Tab transitions must use subtle fade, not horizontal slide');
     const transitionCloseIdx = appSrc.indexOf('</Suspense>\n          </div>');
@@ -6434,9 +6558,15 @@ describe('Donation Acknowledgement Numbering (SwamiDarbar-DDMMYY-NNNN)', () => {
     assert.ok(pdfSrc.includes('Acknowledgement-${ackNumber}.pdf'));
     assert.ok(!pdfSrc.includes('ShreeSwami'), 'old ShreeSwami prefix must not remain in PDF generator');
     const blobIdx = pdfSrc.indexOf("const blob = pdf.output('blob');");
-    const commitIdx = pdfSrc.indexOf('commitDonationAckNumber(ackNumber);');
-    assert.ok(blobIdx > 0 && commitIdx > blobIdx, 'counter must commit strictly after pdf.output succeeds');
-    assert.ok(pdfSrc.includes('if (!payload.isTestSample && !payload.ackNumber)'));
+    const reserveIdx = pdfSrc.indexOf('await reserveDonationAckAtomic(payload.paymentDate, safePaymentDateTime)');
+    const commitIdx = pdfSrc.indexOf('await commitDonationAckAtomic(toCommit.ackNumber, toCommit.token)');
+    const releaseIdx = pdfSrc.indexOf('await releaseDonationAckAtomic(toRelease.ackNumber, toRelease.token)');
+    const returnIdx = pdfSrc.indexOf('return {\n      blob,');
+    assert.ok(reserveIdx > 0 && reserveIdx < blobIdx, 'atomic IDB counter lease must reserve before PDF render/output');
+    assert.ok(blobIdx > 0 && commitIdx > blobIdx, 'atomic IDB counter must commit strictly after pdf.output succeeds');
+    assert.ok(returnIdx > commitIdx, 'atomic IDB commit must be awaited before returning GeneratedPdfResult');
+    assert.ok(releaseIdx > commitIdx, 'atomic IDB lease must release in catch block if PDF generation fails');
+    assert.ok(pdfSrc.includes('if (!payload.isTestSample && !payload.ackNumber?.trim() && safePaymentDateTime)'));
     assert.ok(pdfSrc.includes('DARBAR_ACK_CONSTANTS.disclaimerMr'));
     assert.ok(pdfSrc.includes('DARBAR_ACK_CONSTANTS.disclaimerEn'));
 
@@ -6590,4 +6720,1280 @@ describe('Monthly ₹90 Seva Contribution Reminder', () => {
     assert.ok(!appSrc.includes('2026-12-29T09:00:00+05:30'));
   });
 });
+
+// ============================================================================
+// 33. MP067 CONSOLIDATED AUDIT CORRECTIONS
+// ============================================================================
+describe('MP067 Consolidated Audit Corrections', () => {
+  it('Item 1: rejects commercial/generic single-token beneficiaries, accepts legitimate Darbar/Getepay, flags missing as unverified provisional', () => {
+    // Reject commercial payees even when containing generic words Swami / Seva / Darbar
+    for (const bad of [
+      'Swami Medical Store',
+      'Seva Enterprises',
+      'Royal Darbar Restaurant',
+      'Swami General Store',
+      'स्वामी जनरल स्टोअर',
+      'Seva Hardware',
+      'Darbar Jewellers',
+      'Swami',
+      'Seva',
+      'Darbar',
+      'Rahul Sharma',
+    ]) {
+      assert.equal(classifyDonationBeneficiary(bad, DONATION_OFFICIAL_CONFIG), 'wrong_beneficiary', `Expected reject for ${bad}`);
+      assert.equal(isWrongBeneficiaryDetected(bad, DONATION_OFFICIAL_CONFIG), true);
+    }
+
+    // Preserve legitimate official Darbar / Getepay compatibility
+    for (const good of [
+      'Shri Swami Samarth Seva Darbar',
+      'Shree Swami Samarth Darbar',
+      'Swami Samarth Seva Darbar, Jaysingpur',
+      'Getepay.gvi.SB0354302@vvsbbank',
+      'GETEPAY SB0354302',
+      'श्री स्वामी समर्थ सेवा दरबार जयसिंगपूर',
+    ]) {
+      assert.equal(classifyDonationBeneficiary(good, DONATION_OFFICIAL_CONFIG), 'official_match', `Expected match for ${good}`);
+      assert.equal(isWrongBeneficiaryDetected(good, DONATION_OFFICIAL_CONFIG), false);
+    }
+
+    // Missing / unreadable / generic UI fragments -> unverified_missing provisional warning
+    for (const missing of [null, undefined, '', '  ', 'UPI', 'paid', 'Verified', '---']) {
+      assert.equal(classifyDonationBeneficiary(missing, DONATION_OFFICIAL_CONFIG), 'unverified_missing');
+      assert.equal(isWrongBeneficiaryDetected(missing, DONATION_OFFICIAL_CONFIG), false);
+    }
+
+    const unverifiedRes = validateDonorSubmission({
+      donorName: 'Shri Bhakt',
+      city: 'Jaysingpur',
+      ocrResult: {
+        status: 'ready',
+        data: {
+          amount: 501,
+          upiRef: '432112345678',
+          paymentDate: '22 Dec 2026',
+          paymentTime: '11:05 AM',
+          paymentDateTime: '22 Dec 2026, 11:05 AM',
+          beneficiaryName: null,
+        },
+      },
+      isDevBuild: false,
+      testQrSessionActive: false,
+      officialConfig: DONATION_OFFICIAL_CONFIG,
+    });
+    assert.equal(unverifiedRes.valid, true);
+    if (unverifiedRes.valid) {
+      assert.equal(unverifiedRes.beneficiaryStatus, 'unverified_missing');
+      assert.equal(unverifiedRes.beneficiaryUnverified, true);
+    }
+
+    // Verify explicit MR/EN beneficiary-unverified warnings exist in both UI and PDF generator
+    const pdfSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/donationPdfGenerator.ts'), 'utf8');
+    assert.ok(pdfSrc.includes('payload.beneficiaryUnverified'));
+    assert.ok(pdfSrc.includes('लाभार्थ्याची पडताळणी झालेली नाही'));
+    assert.ok(pdfSrc.includes('Beneficiary Unverified'));
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(donationSrc.includes('beneficiaryUnverified: validation.beneficiaryUnverified'));
+    assert.ok(donationSrc.includes('लाभार्थ्याची पडताळणी झालेली नाही'));
+  });
+
+  it('Item 2: prevents lost or duplicated completed malas across all partial storage failures and reloads', () => {
+    const createFaultyStorage = (failKeys: Set<string>, failRollback = false) => {
+      const data = new Map<string, string>();
+      const setCount = new Map<string, number>();
+      const store: Storage = {
+        get length() { return data.size; },
+        clear() { data.clear(); },
+        getItem(k: string) { return data.has(k) ? data.get(k)! : null; },
+        key(i: number) { return Array.from(data.keys())[i] ?? null; },
+        removeItem(k: string) {
+          if (failRollback && failKeys.has('__remove__' + k)) {
+            throw Object.assign(new Error('remove failed'), { name: 'QuotaExceededError' });
+          }
+          data.delete(k);
+        },
+        setItem(k: string, v: string) {
+          const n = (setCount.get(k) ?? 0) + 1;
+          setCount.set(k, n);
+          if (failKeys.has(k) && (!failRollback ? n === 1 : true)) {
+            throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' });
+          }
+          if (failRollback && k === JAPA_COUNT_KEY && n >= 2) {
+            throw Object.assign(new Error('rollback quota'), { name: 'QuotaExceededError' });
+          }
+          data.set(k, v);
+        },
+      };
+      return { store, data };
+    };
+
+    // Case A: completion 107/5 -> 0/6 where saveTotalMalas throws -> rolls back legacy keys cleanly to 107/5
+    {
+      const { store, data } = createFaultyStorage(new Set([TOTAL_MALAS_KEY]));
+      data.set(JAPA_COUNT_KEY, '107');
+      data.set(TOTAL_MALAS_KEY, '5');
+      const res = persistJapaTransitionAtomic({ japaCount: 107, totalMalas: 5 }, { japaCount: 0, totalMalas: 6 }, store);
+      assert.equal(res.ok, false);
+      assert.equal(res.rolledBack, true);
+      assert.equal(res.committed, 'prev');
+      const reloaded = loadJapaProgress(store);
+      assert.equal(reloaded.japaCount, 107);
+      assert.equal(reloaded.totalMalas, 5);
+    }
+
+    // Case B: hard crash where malas fails AND rollback of count ALSO fails -> journal recovers 0/6 on reload (zero lost mala!)
+    {
+      const { store, data } = createFaultyStorage(new Set([TOTAL_MALAS_KEY]), true);
+      data.set(JAPA_COUNT_KEY, '107');
+      data.set(TOTAL_MALAS_KEY, '5');
+      const res = persistJapaTransitionAtomic({ japaCount: 107, totalMalas: 5 }, { japaCount: 0, totalMalas: 6 }, store);
+      assert.equal(res.ok, false);
+      assert.equal(res.committed, 'journal_pending');
+      assert.ok(data.has(JAPA_STATE_JOURNAL_KEY));
+      const reloaded = loadJapaProgress(store);
+      assert.equal(reloaded.japaCount, 0);
+      assert.equal(reloaded.totalMalas, 6);
+    }
+
+    // Case C: journal write itself fails -> neither legacy key touched
+    {
+      const { store, data } = createFaultyStorage(new Set([JAPA_STATE_JOURNAL_KEY]));
+      data.set(JAPA_COUNT_KEY, '107');
+      data.set(TOTAL_MALAS_KEY, '5');
+      const res = persistJapaTransitionAtomic({ japaCount: 107, totalMalas: 5 }, { japaCount: 0, totalMalas: 6 }, store);
+      assert.equal(res.ok, false);
+      assert.equal(data.get(JAPA_COUNT_KEY), '107');
+      assert.equal(data.get(TOTAL_MALAS_KEY), '5');
+    }
+
+    // Case D: undo 0/6 -> 107/5 where malas fails -> rolls back cleanly to 0/6 (no lost/duplicated mala)
+    {
+      const { store, data } = createFaultyStorage(new Set([TOTAL_MALAS_KEY]));
+      data.set(JAPA_COUNT_KEY, '0');
+      data.set(TOTAL_MALAS_KEY, '6');
+      const res = persistJapaTransitionAtomic({ japaCount: 0, totalMalas: 6 }, { japaCount: 107, totalMalas: 5 }, store);
+      assert.equal(res.ok, false);
+      const reloaded = loadJapaProgress(store);
+      assert.equal(reloaded.japaCount, 0);
+      assert.equal(reloaded.totalMalas, 6);
+    }
+
+    // Case E: resetAll 42/9 -> 0/0 where malas fails -> rolls back cleanly to 42/9
+    {
+      const { store, data } = createFaultyStorage(new Set([TOTAL_MALAS_KEY]));
+      data.set(JAPA_COUNT_KEY, '42');
+      data.set(TOTAL_MALAS_KEY, '9');
+      const res = persistJapaTransitionAtomic({ japaCount: 42, totalMalas: 9 }, { japaCount: 0, totalMalas: 0 }, store);
+      assert.equal(res.ok, false);
+      const reloaded = loadJapaProgress(store);
+      assert.equal(reloaded.japaCount, 42);
+      assert.equal(reloaded.totalMalas, 9);
+    }
+
+    // Case F: happy path commits cleanly and clears journal so legacy keys are sole truth
+    {
+      const { store, data } = createFaultyStorage(new Set());
+      data.set(JAPA_COUNT_KEY, '107');
+      data.set(TOTAL_MALAS_KEY, '5');
+      const res = persistJapaTransitionAtomic({ japaCount: 107, totalMalas: 5 }, { japaCount: 0, totalMalas: 6 }, store);
+      assert.equal(res.ok, true);
+      assert.equal(res.committed, 'next');
+      assert.equal(data.has(JAPA_STATE_JOURNAL_KEY), false);
+      assert.equal(data.get(JAPA_COUNT_KEY), '0');
+      assert.equal(data.get(TOTAL_MALAS_KEY), '6');
+    }
+  });
+
+  it('Item 3: prevents duplicate ack numbers across concurrent same-device tabs and releases on failed PDF generation', async () => {
+    resetInMemoryAckCounterForTests();
+    const shared = createMemoryStorage();
+
+    // Two concurrent reservations on the same payment date MUST receive unique sequential numbers
+    const r1 = reserveDonationAckNumber('22 Dec 2026', '22 Dec 2026, 10:00 AM', shared, { token: 'tab-a' });
+    const r2 = reserveDonationAckNumber('22 Dec 2026', '22 Dec 2026, 10:01 AM', shared, { token: 'tab-b' });
+    assert.equal(r1.ackNumber, 'SwamiDarbar-221226-0001');
+    assert.equal(r2.ackNumber, 'SwamiDarbar-221226-0002');
+    assert.notEqual(r1.ackNumber, r2.ackNumber);
+
+    // Peek respects active reservations without mutating storage
+    const peeked = peekNextDonationAckNumber('22 Dec 2026', '22 Dec 2026, 10:02 AM', shared);
+    assert.equal(peeked.ackNumber, 'SwamiDarbar-221226-0003');
+
+    // Failed generation releases r2 without advancing committed sequence
+    releaseDonationAckReservation(r2.ackNumber, r2.token, shared);
+    assert.equal(shared.getItem(DONATION_ACK_DAILY_SEQ_STORAGE_KEY), null);
+
+    // Committing r1 persists seq=1 and removes its lease
+    assert.equal(commitDonationAckReservation(r1.ackNumber, r1.token, shared), true);
+    assert.equal(commitDonationAckReservation(r1.ackNumber, r1.token, shared), false); // idempotent
+    const nextAfterCommit = reserveDonationAckNumber('22 Dec 2026', '22 Dec 2026, 10:05 AM', shared, { token: 'tab-c' });
+    assert.equal(nextAfterCommit.ackNumber, 'SwamiDarbar-221226-0002');
+    assert.ok(shared.getItem(DONATION_ACK_RESERVATIONS_KEY));
+
+    // withDonationAckLock executes cleanly with or without navigator.locks
+    const lockedVal = await withDonationAckLock(async () => 42);
+    assert.equal(lockedVal, 42);
+  });
+
+  it('Item 4: terminates late/orphaned OCR workers on cancel-during-init, timeout-during-recognize, and suppresses stale progress callbacks', async () => {
+    const fakeFile = new File([new Uint8Array(32)], 'sample.png', { type: 'image/png' });
+    const fakeCanvas = {
+      width: 400,
+      height: 400,
+      getContext: () => ({
+        clearRect() {},
+        getImageData: () => ({ data: new Uint8ClampedArray(400 * 400 * 4).fill(255) }),
+      }),
+    } as unknown as HTMLCanvasElement;
+
+    // 1. Cancel during createWorker initialization -> late worker MUST be terminated immediately
+    {
+      let terminatedCount = 0;
+      let resolveWorker!: (w: unknown) => void;
+      const progressEvents: string[] = [];
+      const controller = new AbortController();
+
+      const promise = runOnDeviceDonationOcr(fakeFile, {
+        signal: controller.signal,
+        onProgress: u => progressEvents.push(u.status),
+        _deps: {
+          decodeImage: async () => ({ canvas: fakeCanvas, width: 400, height: 400 }),
+          loadTesseract: async () => ({
+            OEM: { LSTM_ONLY: 1 },
+            PSM: { AUTO: 3, SINGLE_LINE: 7, SINGLE_BLOCK: 6, SPARSE_TEXT: 11 },
+            createWorker: () =>
+              new Promise(resolve => {
+                resolveWorker = resolve;
+              }),
+          }),
+        },
+      });
+
+      await new Promise(r => setTimeout(r, 10));
+      controller.abort();
+      await assert.rejects(() => promise, (err: { code?: string }) => err.code === 'cancelled');
+
+      const countBeforeLate = progressEvents.length;
+      resolveWorker({
+        recognize: async () => ({ data: { text: 'late stale text', blocks: [] } }),
+        setParameters: async () => {},
+        terminate: async () => {
+          terminatedCount += 1;
+        },
+      });
+      await new Promise(r => setTimeout(r, 20));
+      assert.equal(terminatedCount, 1, 'Late worker created after abort must be terminated');
+      assert.equal(progressEvents.length, countBeforeLate, 'No stale progress callbacks after abort');
+    }
+
+    // 2. Timeout during init -> rejects with timeout and terminates late worker
+    {
+      let terminatedCount = 0;
+      let resolveWorker!: (w: unknown) => void;
+      const promise = runOnDeviceDonationOcr(fakeFile, {
+        timeoutMs: 25,
+        _deps: {
+          decodeImage: async () => ({ canvas: fakeCanvas, width: 400, height: 400 }),
+          loadTesseract: async () => ({
+            OEM: { LSTM_ONLY: 1 },
+            PSM: { AUTO: 3, SINGLE_LINE: 7, SINGLE_BLOCK: 6, SPARSE_TEXT: 11 },
+            createWorker: () =>
+              new Promise(resolve => {
+                resolveWorker = resolve;
+              }),
+          }),
+        },
+      });
+
+      await assert.rejects(() => promise, (err: { code?: string }) => err.code === 'timeout');
+      resolveWorker({
+        recognize: async () => ({ data: { text: '', blocks: [] } }),
+        setParameters: async () => {},
+        terminate: async () => {
+          terminatedCount += 1;
+        },
+      });
+      await new Promise(r => setTimeout(r, 20));
+      assert.equal(terminatedCount, 1, 'Late worker created after timeout must be terminated');
+    }
+  });
+
+  it('Items 5, 6, 7, 8, 9: verifies exact search navigation wiring, offline OCR guidance, test script coverage, and Granth backup UI copy', () => {
+    const searchSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SearchModal.tsx'), 'utf8');
+    assert.ok(searchSrc.includes("{ stotraId: st.id }"));
+    assert.ok(searchSrc.includes("{ mantraId: m.id }"));
+    assert.ok(searchSrc.includes("{ aartiDocId: doc.id, aartiSectionIndex: sIdx }"));
+
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSrc.includes('launchDetail={sevaLaunchTarget?.detail}'));
+
+    const sevaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/NityaSevaView.tsx'), 'utf8');
+    assert.ok(sevaSrc.includes('initialStotraId={launchDetail?.stotraId}'));
+    assert.ok(sevaSrc.includes('initialMantraId={launchDetail?.mantraId}'));
+    assert.ok(sevaSrc.includes('initialSectionIndex={launchDetail?.aartiSectionIndex}'));
+
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(donationSrc.includes('!network.isOnline'));
+    assert.ok(donationSrc.includes('स्क्रीनशॉट वाचण्यासाठी (OCR) इंटरनेट कनेक्शन आवश्यक आहे'));
+    assert.ok(donationSrc.includes('Internet connectivity is required for screenshot scanning (OCR)'));
+
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+      scripts: { test: string };
+    };
+    assert.ok(pkg.scripts.test.includes('src/utils/granthAndSearch.test.ts'));
+
+    const backupCardSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/PersonalBackupCard.tsx'), 'utf8');
+    assert.ok(backupCardSrc.includes('दुर्गा/मल्हारी'));
+    assert.ok(backupCardSrc.includes('Durga/Malhari'));
+
+    // Item 8: CRLF-safe footer check works on simulated CRLF source
+    const crlfApp = appSrc.replace(/\r?\n/g, '\r\n').replace(/\r\n/g, '\n');
+    const closeIdx = crlfApp.indexOf('</Suspense>\n          </div>');
+    const footerIdx = crlfApp.indexOf('<footer');
+    assert.ok(closeIdx > 0 && footerIdx > closeIdx);
+
+    const agentsSrc = fs.readFileSync(path.resolve(process.cwd(), 'AGENTS.md'), 'utf8');
+    assert.ok(agentsSrc.includes('strictly read-only'));
+    assert.ok(agentsSrc.includes('swami_granth_durga_completed'));
+    assert.ok(agentsSrc.includes('2027 calendar'));
+  });
+});
+
+describe('MP072 — Consolidated Pre-Release Corrections', () => {
+  it('A: backup export recovers split-brain Japa completion and undo journal consistently without exporting internal journal key', () => {
+    // 1. Interrupted completion: count rolled to 0, malas still at 1, journal has next={0,2}
+    const completionStore = createMemoryStorage();
+    completionStore.setItem(JAPA_COUNT_KEY, '0');
+    completionStore.setItem(TOTAL_MALAS_KEY, '1');
+    completionStore.setItem(
+      JAPA_STATE_JOURNAL_KEY,
+      JSON.stringify({ v: 1, prevCount: 107, prevMalas: 1, nextCount: 0, nextMalas: 2 })
+    );
+    const loadedComp = loadJapaProgress(completionStore);
+    const exportedComp = exportPersonalBackup(completionStore);
+    assert.equal(exportedComp.ok, true);
+    if (exportedComp.ok) {
+      assert.equal(exportedComp.payload.data.japa?.currentCount, loadedComp.japaCount);
+      assert.equal(exportedComp.payload.data.japa?.totalMalas, loadedComp.totalMalas);
+      assert.deepEqual(exportedComp.payload.data.japa, { currentCount: 0, totalMalas: 2 });
+      assert.ok(!exportedComp.json.includes(JAPA_STATE_JOURNAL_KEY), 'Internal journal key must never be exported');
+    }
+
+    // 2. Interrupted undo: count still at 0, malas decremented to 1, journal has next={107,1}
+    const undoStore = createMemoryStorage();
+    undoStore.setItem(JAPA_COUNT_KEY, '0');
+    undoStore.setItem(TOTAL_MALAS_KEY, '1');
+    undoStore.setItem(
+      JAPA_STATE_JOURNAL_KEY,
+      JSON.stringify({ v: 1, prevCount: 0, prevMalas: 2, nextCount: 107, nextMalas: 1 })
+    );
+    const loadedUndo = loadJapaProgress(undoStore);
+    const exportedUndo = exportPersonalBackup(undoStore);
+    assert.equal(exportedUndo.ok, true);
+    if (exportedUndo.ok) {
+      assert.equal(exportedUndo.payload.data.japa?.currentCount, loadedUndo.japaCount);
+      assert.equal(exportedUndo.payload.data.japa?.totalMalas, loadedUndo.totalMalas);
+      assert.deepEqual(exportedUndo.payload.data.japa, { currentCount: 107, totalMalas: 1 });
+    }
+  });
+
+  it('B: donation ack rejects blocked storage, resolves no-Web-Locks contention safely, and rejects expired/collided leases', () => {
+    resetInMemoryAckCounterForTests();
+
+    // 1. Blocked / null persistent storage fails safely instead of tab-local memory fallback
+    assert.throws(
+      () => reserveDonationAckNumber('22 Dec 2026', '22 Dec 2026, 10:00 AM', null, { token: 'tab-null' }),
+      (err: unknown) => err instanceof Error && 'code' in err && (err as { code: string }).code === 'storage_unavailable'
+    );
+
+    const throwingStore = {
+      getItem() {
+        return null;
+      },
+      setItem() {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    assert.throws(
+      () => reserveDonationAckNumber('22 Dec 2026', '22 Dec 2026, 10:00 AM', throwingStore, { token: 'tab-q' }),
+      (err: unknown) => err instanceof Error && 'code' in err && (err as { code: string }).code === 'storage_unavailable'
+    );
+
+    // 2. Perpetual contention fails safely instead of falling back to an unverified sequence
+    const contestedStore = {
+      getItem(key: string) {
+        if (key === DONATION_ACK_RESERVATIONS_KEY) {
+          return JSON.stringify({
+            '221226': [{ seq: 1, token: 'aaa-winner', expiresAt: Date.now() + 60_000 }],
+          });
+        }
+        return null;
+      },
+      setItem() {
+        // Simulates concurrent tab overwriting reservation slot before verify re-read
+      },
+    };
+    assert.throws(
+      () => reserveDonationAckNumber('22 Dec 2026', '22 Dec 2026, 10:00 AM', contestedStore, { token: 'zzz-loser' }),
+      (err: unknown) => err instanceof Error && 'code' in err && (err as { code: string }).code === 'contention'
+    );
+
+    // 3. Expired lease followed by another tab claiming the same sequence must reject the stale commit
+    const shared = createMemoryStorage();
+    const baseMs = 1_766_000_000_000;
+    const rA = reserveDonationAckNumber('23 Dec 2026', '23 Dec 2026, 10:00 AM', shared, {
+      nowMs: baseMs,
+      ttlMs: 1_000,
+      token: 'tab-a-slow',
+    });
+    const rB = reserveDonationAckNumber('23 Dec 2026', '23 Dec 2026, 10:02 AM', shared, {
+      nowMs: baseMs + 2_000, // rA expired
+      ttlMs: 60_000,
+      token: 'tab-b-fast',
+    });
+    assert.equal(rA.ackNumber, 'SwamiDarbar-231226-0001');
+    assert.equal(rB.ackNumber, 'SwamiDarbar-231226-0001');
+    assert.equal(
+      commitDonationAckReservation(rB.ackNumber, rB.token, shared, { nowMs: baseMs + 2_500 }),
+      true
+    );
+    assert.throws(
+      () => commitDonationAckReservation(rA.ackNumber, rA.token, shared, { nowMs: baseMs + 3_000 }),
+      (err: unknown) => err instanceof Error && 'code' in err && (err as { code: string }).code === 'lease_lost'
+    );
+    // Repeat commit by winning token remains idempotent
+    assert.equal(
+      commitDonationAckReservation(rB.ackNumber, rB.token, shared, { nowMs: baseMs + 3_500 }),
+      false
+    );
+  });
+
+  it('D, F, G & minors: verifies 2026–2028 offline failure honesty, full Rahu Kaal range, duplicate arrow fix, editorial label cleanup, and manifest lang', async () => {
+    // D: When Cache Storage is unavailable, precacheCoreCalendarData must report failed and 0 cached days
+    const origCaches = (globalThis as Record<string, unknown>).caches;
+    delete (globalThis as Record<string, unknown>).caches;
+    try {
+      const failedReport = await precacheCoreCalendarData();
+      assert.equal(failedReport.status, 'failed');
+      assert.equal(failedReport.calendarDaysCached, 0);
+      assert.ok(failedReport.missingUrls.length > 0);
+    } finally {
+      if (origCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', { configurable: true, value: origCaches });
+      }
+    }
+
+    // D copy
+    assert.ok(TRANSLATIONS.mr.precacheCalendarHint.includes('२०२६–२०२८'));
+    assert.ok(TRANSLATIONS.en.precacheCalendarHint.includes('2026–2028'));
+    assert.ok(TRANSLATIONS.en.precacheCalendarHint.includes('1,096'));
+
+    // F: Search index cache cap >= 3000 to hold all 1,096 days without alternating-year thrashing
+    const searchUtilSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/bilingualSearch.ts'), 'utf8');
+    const capMatch = searchUtilSrc.match(/MAX_SEARCH_INDEX_CACHE\s*=\s*(\d+)/);
+    assert.ok(capMatch && Number(capMatch[1]) >= 2500, 'Search index cache must hold all 3 supported years');
+
+    // G: CalendarView Selected Day card renders full formattedRange instead of start-only
+    const calSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CalendarView.tsx'), 'utf8');
+    assert.ok(calSrc.includes('{previewRahu.formattedRange}'));
+    assert.ok(!calSrc.includes('{previewRahu.start}'));
+
+    // Minor #1 & #2: App.tsx English weekday & stripped duplicate arrow + E unsupported-year guard
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSrc.includes('ENGLISH_DAYS[todayInfo.dayData.dayOfWeek]'));
+    assert.ok(appSrc.includes("t('viewDetails').replace('→', '').trim()"));
+    assert.ok(appSrc.includes('todayInfo.isSupported'));
+
+    // Minor #3: No "(Darbar — Owner confirmed)" in devotee-facing festival title
+    const cal2027Src = fs.readFileSync(path.resolve(process.cwd(), 'src/data/calendar2027Data.ts'), 'utf8');
+    assert.ok(!cal2027Src.includes('Owner confirmed'));
+
+    // Minor #6: PWA manifest includes lang: 'mr'
+    const viteSrc = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
+    assert.ok(viteSrc.includes("lang: 'mr'"));
+
+    // C: Notification messages respect paired Bhagwat Ekadashi & Swami Special on 2027-10-26
+    const oct26 = getDayByDate('2027-10-26');
+    assert.ok(oct26);
+    const notifMr = buildTodayNotificationMessage(oct26, 'mr');
+    const notifEn = buildTodayNotificationMessage(oct26, 'en');
+    assert.ok(notifMr.title.includes('श्रीपाद श्रीवल्लभ पुण्यतिथी'), 'Oct 26 notification title must show Shreepad Shreevallabh Punyatithi');
+    assert.ok(notifMr.body.includes('भागवत एकादशी'));
+    assert.ok(notifEn.title.includes('Shreepad Shreevallabh Punyatithi'));
+    assert.ok(notifEn.body.includes('Bhagwat'));
+    const jan19 = getDayByDate('2027-01-19');
+    assert.ok(jan19);
+    assert.ok(buildTodayNotificationMessage(jan19, 'mr').body.includes('वैष्णव परंपरेनुसार'));
+    assert.ok(buildTodayNotificationMessage(jan19, 'en').body.includes('Vaishnava tradition'));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// MP074 — Owner-Approved Targeted Safety Corrections
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimal serialized in-memory Fake IndexedDB matching browser readwrite
+ * transaction isolation, snapshot rollback on abort/error, keyPath lookups,
+ * single-field index `getAll(key)`, and blocked/failure injection.
+ */
+function createFakeIndexedDb(opts?: {
+  failOpen?: boolean;
+  blockOpen?: boolean;
+  failPutAt?: (storeName: string, value: unknown, callNum: number) => boolean;
+}) {
+  const dbs = new Map<string, { version: number; stores: Map<string, Map<string, unknown>>; keyPaths: Map<string, string>; indexes: Map<string, Map<string, string>> }>();
+  let txQueue: Promise<void> = Promise.resolve();
+  let putCalls = 0;
+
+  const clone = <T,>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+
+  const factory: IDBFactory = {
+    open(name: string, version?: number) {
+      const req: Record<string, unknown> = {
+        result: undefined,
+        error: null,
+        onsuccess: null,
+        onerror: null,
+        onupgradeneeded: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => {
+        if (opts?.blockOpen) {
+          if (typeof req.onblocked === 'function') (req.onblocked as () => void)();
+          return;
+        }
+        if (opts?.failOpen) {
+          req.error = new Error('Simulated IDB open failure');
+          if (typeof req.onerror === 'function') (req.onerror as () => void)();
+          return;
+        }
+        let dbState = dbs.get(name);
+        const targetVer = version ?? (dbState?.version ?? 1);
+        const needsUpgrade = !dbState || targetVer > dbState.version;
+        if (!dbState) {
+          dbState = { version: targetVer, stores: new Map(), keyPaths: new Map(), indexes: new Map() };
+          dbs.set(name, dbState);
+        } else if (needsUpgrade) {
+          dbState.version = targetVer;
+        }
+
+        const makeDb = (): IDBDatabase => {
+          const db = {
+            name,
+            version: dbState!.version,
+            objectStoreNames: {
+              contains: (s: string) => dbState!.stores.has(s),
+            },
+            createObjectStore: (s: string, options?: IDBObjectStoreParameters) => {
+              const kp = typeof options?.keyPath === 'string' ? options.keyPath : 'id';
+              dbState!.stores.set(s, new Map());
+              dbState!.keyPaths.set(s, kp);
+              dbState!.indexes.set(s, new Map());
+              return {
+                createIndex: (idxName: string, keyPath: string) => {
+                  dbState!.indexes.get(s)!.set(idxName, keyPath);
+                },
+              };
+            },
+            close: () => {},
+            transaction: (storeNames: string | string[]) => {
+              const names = Array.isArray(storeNames) ? storeNames : [storeNames];
+              const tx: Record<string, unknown> = {
+                error: null,
+                oncomplete: null,
+                onabort: null,
+                onerror: null,
+              };
+              let aborted = false;
+              let pendingOps = 0;
+              let finalized = false;
+              let started = false;
+              let snapshot = new Map<string, Map<string, unknown>>();
+              let releaseQueue!: () => void;
+              const prev = txQueue;
+              txQueue = new Promise<void>(r => {
+                releaseQueue = r;
+              });
+
+              const finalize = () => {
+                if (finalized) return;
+                finalized = true;
+                if (aborted) {
+                  for (const s of names) {
+                    dbState!.stores.set(s, snapshot.get(s)!);
+                  }
+                  releaseQueue();
+                  queueMicrotask(() => {
+                    if (typeof tx.onabort === 'function') (tx.onabort as () => void)();
+                  });
+                } else {
+                  releaseQueue();
+                  queueMicrotask(() => {
+                    if (typeof tx.oncomplete === 'function') (tx.oncomplete as () => void)();
+                  });
+                }
+              };
+
+              const ready = prev.then(() => {
+                started = true;
+                snapshot = new Map();
+                for (const s of names) {
+                  const orig = dbState!.stores.get(s) ?? new Map();
+                  snapshot.set(s, new Map(Array.from(orig.entries()).map(([k, v]) => [k, clone(v)])));
+                }
+                queueMicrotask(() => {
+                  if (pendingOps === 0) finalize();
+                });
+              });
+
+              const runOp = (fn: () => { ok: true; value: unknown } | { ok: false; err: Error }, reqObj: Record<string, unknown>) => {
+                pendingOps += 1;
+                ready.then(() => {
+                  try {
+                    if (aborted) {
+                      const abortErr = Object.assign(new Error('Transaction aborted'), { name: 'AbortError' });
+                      reqObj.error = abortErr;
+                      try {
+                        if (typeof reqObj.onerror === 'function') (reqObj.onerror as () => void)();
+                      } catch {
+                        // ignore secondary handler error
+                      }
+                      return;
+                    }
+                    const out = fn();
+                    if (out.ok) {
+                      reqObj.result = out.value;
+                      if (typeof reqObj.onsuccess === 'function') (reqObj.onsuccess as () => void)();
+                    } else {
+                      aborted = true;
+                      reqObj.error = out.err;
+                      tx.error = out.err;
+                      try {
+                        if (typeof reqObj.onerror === 'function') (reqObj.onerror as () => void)();
+                      } catch {
+                        // caller abort/reject already tracked via tx.onerror / tx.onabort
+                      }
+                      try {
+                        if (typeof tx.onerror === 'function') (tx.onerror as () => void)();
+                      } catch {
+                        // ignore secondary handler error
+                      }
+                    }
+                  } finally {
+                    pendingOps -= 1;
+                    queueMicrotask(() => {
+                      if (pendingOps === 0 && started) finalize();
+                    });
+                  }
+                });
+              };
+
+              tx.abort = () => {
+                if (finalized) return;
+                aborted = true;
+                if (started) finalize();
+              };
+
+              tx.objectStore = (s: string) => {
+                const kp = dbState!.keyPaths.get(s) ?? 'id';
+                return {
+                  get(key: string) {
+                    const r: Record<string, unknown> = { result: undefined, error: null, onsuccess: null, onerror: null };
+                    runOp(() => {
+                      const val = dbState!.stores.get(s)?.get(String(key));
+                      return { ok: true, value: val === undefined ? undefined : clone(val) };
+                    }, r);
+                    return r;
+                  },
+                  getAll() {
+                    const r: Record<string, unknown> = { result: undefined, error: null, onsuccess: null, onerror: null };
+                    runOp(() => {
+                      const vals = Array.from(dbState!.stores.get(s)?.values() ?? []).map(v => clone(v));
+                      return { ok: true, value: vals };
+                    }, r);
+                    return r;
+                  },
+                  getAllKeys() {
+                    const r: Record<string, unknown> = { result: undefined, error: null, onsuccess: null, onerror: null };
+                    runOp(() => {
+                      const keys = Array.from(dbState!.stores.get(s)?.keys() ?? []);
+                      return { ok: true, value: keys };
+                    }, r);
+                    return r;
+                  },
+                  put(val: Record<string, unknown>) {
+                    const r: Record<string, unknown> = { result: undefined, error: null, onsuccess: null, onerror: null };
+                    runOp(() => {
+                      putCalls += 1;
+                      if (opts?.failPutAt?.(s, val, putCalls)) {
+                        return { ok: false, err: new Error(`Simulated put failure on ${s}`) };
+                      }
+                      const key = String(val[kp]);
+                      dbState!.stores.get(s)!.set(key, clone(val));
+                      return { ok: true, value: key };
+                    }, r);
+                    return r;
+                  },
+                  delete(key: string) {
+                    const r: Record<string, unknown> = { result: undefined, error: null, onsuccess: null, onerror: null };
+                    runOp(() => {
+                      dbState!.stores.get(s)?.delete(String(key));
+                      return { ok: true, value: undefined };
+                    }, r);
+                    return r;
+                  },
+                  index(idxName: string) {
+                    const idxKp = dbState!.indexes.get(s)?.get(idxName) ?? '';
+                    return {
+                      getAll(query: unknown) {
+                        const r: Record<string, unknown> = { result: undefined, error: null, onsuccess: null, onerror: null };
+                        runOp(() => {
+                          const vals = Array.from(dbState!.stores.get(s)?.values() ?? [])
+                            .filter(v => (v as Record<string, unknown>)[idxKp] === query)
+                            .map(v => clone(v));
+                          return { ok: true, value: vals };
+                        }, r);
+                        return r;
+                      },
+                    };
+                  },
+                };
+              };
+
+              return tx as unknown as IDBTransaction;
+            },
+          };
+          return db as unknown as IDBDatabase;
+        };
+
+        const dbInstance = makeDb();
+        req.result = dbInstance;
+        if (needsUpgrade && typeof req.onupgradeneeded === 'function') {
+          (req.onupgradeneeded as () => void)();
+        }
+        if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
+      });
+      return req as unknown as IDBOpenDBRequest;
+    },
+  } as unknown as IDBFactory;
+
+  return {
+    factory,
+    peekStore(storeName: string) {
+      const m = dbs.get(DONATION_ACK_IDB_NAME)?.stores.get(storeName);
+      return m ? Array.from(m.entries()).map(([k, v]) => [k, clone(v)] as const) : [];
+    },
+    seedRow(storeName: string, key: string, value: unknown) {
+      const m = dbs.get(DONATION_ACK_IDB_NAME)?.stores.get(storeName);
+      if (m) m.set(key, clone(value));
+    },
+  };
+}
+
+function createMapStorage(initial?: Record<string, string>) {
+  const data = new Map<string, string>(Object.entries(initial ?? {}));
+  let throwOnRemoveKey: string | null = null;
+  let throwOnSetKey: string | null = null;
+  return {
+    data,
+    setThrowOnRemove(key: string | null) {
+      throwOnRemoveKey = key;
+    },
+    setThrowOnSet(key: string | null) {
+      throwOnSetKey = key;
+    },
+    storage: {
+      get length() {
+        return data.size;
+      },
+      clear() {
+        data.clear();
+      },
+      getItem(k: string) {
+        return data.has(k) ? data.get(k)! : null;
+      },
+      key(i: number) {
+        return Array.from(data.keys())[i] ?? null;
+      },
+      removeItem(k: string) {
+        if (throwOnRemoveKey && k === throwOnRemoveKey) {
+          throw new Error(`Simulated removeItem failure: ${k}`);
+        }
+        data.delete(k);
+      },
+      setItem(k: string, v: string) {
+        if (throwOnSetKey && k === throwOnSetKey) {
+          throw new Error(`Simulated setItem failure: ${k}`);
+        }
+        data.set(k, v);
+      },
+    } as Storage,
+  };
+}
+
+describe('MP074 — Targeted Safety Corrections', () => {
+  it('A: guarantees zero duplicates and monotonic per-date sequences under 24 concurrent IDB allocations and cross-date writes', async () => {
+    const fakeIdb = createFakeIndexedDb();
+    const ls = createMapStorage({
+      [DONATION_ACK_DAILY_SEQ_STORAGE_KEY]: JSON.stringify({ '081226': 3 }),
+    });
+    const nowMs = Date.UTC(2026, 11, 8, 6, 0, 0);
+
+    // 24 concurrent allocations on 8 Dec 2026 + 6 concurrent allocations on 9 Dec 2026
+    const jobs08 = Array.from({ length: 24 }, async (_, i) => {
+      const res = await reserveDonationAckAtomic('8 December 2026', '8 Dec 2026, 10:00 AM', {
+        idbFactory: fakeIdb.factory,
+        legacyStorage: ls.storage,
+        nowMs,
+        token: `tok08-${i}`,
+      });
+      const committed = await commitDonationAckAtomic(res.ackNumber, res.token, {
+        idbFactory: fakeIdb.factory,
+        legacyStorage: ls.storage,
+        nowMs: nowMs + 50,
+      });
+      assert.equal(committed, true);
+      return res.ackNumber;
+    });
+    const jobs09 = Array.from({ length: 6 }, async (_, i) => {
+      const res = await reserveDonationAckAtomic('9 December 2026', '9 Dec 2026, 10:00 AM', {
+        idbFactory: fakeIdb.factory,
+        legacyStorage: ls.storage,
+        nowMs,
+        token: `tok09-${i}`,
+      });
+      const committed = await commitDonationAckAtomic(res.ackNumber, res.token, {
+        idbFactory: fakeIdb.factory,
+        legacyStorage: ls.storage,
+        nowMs: nowMs + 50,
+      });
+      assert.equal(committed, true);
+      return res.ackNumber;
+    });
+
+    const [acks08, acks09] = await Promise.all([Promise.all(jobs08), Promise.all(jobs09)]);
+    assert.equal(new Set(acks08).size, 24, 'Zero duplicate ack numbers on 081226 under 24 concurrent operations');
+    assert.equal(new Set(acks09).size, 6, 'Zero duplicate ack numbers on 091226 under concurrent cross-date operations');
+    const seqs08 = acks08.map(a => parseDonationAckSequence(a)!.sequence).sort((a, b) => a - b);
+    const seqs09 = acks09.map(a => parseDonationAckSequence(a)!.sequence).sort((a, b) => a - b);
+    assert.equal(seqs08[0], 4, 'Must continue monotonically after migrated legacy counter 3');
+    assert.equal(seqs08[23], 27);
+    assert.equal(seqs09[0], 1, 'Separate date must not collide with or overwrite 081226');
+    assert.equal(seqs09[5], 6);
+
+    // Monotonic mirror back to localStorage preserves BOTH dates
+    const mirrored = JSON.parse(ls.data.get(DONATION_ACK_DAILY_SEQ_STORAGE_KEY)!);
+    assert.deepEqual(mirrored, { '081226': 27, '091226': 6 });
+
+    // Stale lower legacy write never regresses IDB counter
+    ls.data.set(DONATION_ACK_DAILY_SEQ_STORAGE_KEY, JSON.stringify({ '081226': 1 }));
+    const next08 = await reserveDonationAckAtomic('8 December 2026', '8 Dec 2026, 11:00 AM', {
+      idbFactory: fakeIdb.factory,
+      legacyStorage: ls.storage,
+      nowMs: nowMs + 100,
+      token: 'tok08-after-stale',
+    });
+    assert.equal(next08.ackNumber, 'SwamiDarbar-081226-0028');
+    await releaseDonationAckAtomic(next08.ackNumber, next08.token, {
+      idbFactory: fakeIdb.factory,
+      legacyStorage: ls.storage,
+      nowMs: nowMs + 120,
+    });
+    assert.equal(fakeIdb.peekStore('reservations').length, 0, 'Released lease must be removed');
+  });
+
+  it('A: handles interrupted migration, duplicate commits, expired/lost leases, corrupted rows, and unavailable/blocked IDB fail-closed', async () => {
+    const nowMs = Date.UTC(2026, 11, 8, 8, 0, 0);
+    const ls = createMapStorage({
+      [DONATION_ACK_DAILY_SEQ_STORAGE_KEY]: JSON.stringify({ '081226': 5, '101226': 2 }),
+    });
+
+    // 1. Interrupted migration rolls back cleanly and retries idempotently
+    let shouldFail = true;
+    const flakyIdb = createFakeIndexedDb({
+      failPutAt: (store) => store === 'counters' && shouldFail,
+    });
+    await assert.rejects(
+      () => migrateLegacyAckStorageAtomic({ idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs }),
+      (err: unknown) => err instanceof DonationAckAllocationError && err.code === 'storage_unavailable'
+    );
+    shouldFail = false;
+    await migrateLegacyAckStorageAtomic({ idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs });
+    await migrateLegacyAckStorageAtomic({ idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs });
+    const counterRows = Object.fromEntries(flakyIdb.peekStore('counters').map(([k, v]) => [k, (v as { seq: number }).seq]));
+    assert.deepEqual(counterRows, { '081226': 5, '101226': 2 });
+
+    // 2. Duplicate commit returns false (durable idempotency), expired/missing lease throws lease_lost
+    const res = await reserveDonationAckAtomic('8 December 2026', '8 Dec 2026, 12:00 PM', {
+      idbFactory: flakyIdb.factory,
+      legacyStorage: ls.storage,
+      nowMs,
+      ttlMs: 1000,
+      token: 'tok-idem',
+    });
+    assert.equal(res.ackNumber, 'SwamiDarbar-081226-0006');
+    assert.equal(await commitDonationAckAtomic(res.ackNumber, res.token, { idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs: nowMs + 100 }), true);
+    assert.equal(await commitDonationAckAtomic(res.ackNumber, res.token, { idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs: nowMs + 200 }), false);
+
+    const expRes = await reserveDonationAckAtomic('8 December 2026', '8 Dec 2026, 12:05 PM', {
+      idbFactory: flakyIdb.factory,
+      legacyStorage: ls.storage,
+      nowMs,
+      ttlMs: 100,
+      token: 'tok-exp',
+    });
+    await assert.rejects(
+      () => commitDonationAckAtomic(expRes.ackNumber, expRes.token, { idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs: nowMs + 5000 }),
+      (err: unknown) => err instanceof DonationAckAllocationError && err.code === 'lease_lost'
+    );
+    await assert.rejects(
+      () => commitDonationAckAtomic('SwamiDarbar-081226-0099', 'missing-token', { idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs }),
+      (err: unknown) => err instanceof DonationAckAllocationError && err.code === 'lease_lost'
+    );
+
+    // 3. Corrupted counter row fails closed with 'corrupted'
+    flakyIdb.seedRow('counters', '081226', { ddmmyy: '081226', seq: -3 });
+    await assert.rejects(
+      () => reserveDonationAckAtomic('8 December 2026', '8 Dec 2026, 12:10 PM', { idbFactory: flakyIdb.factory, legacyStorage: ls.storage, nowMs }),
+      (err: unknown) => err instanceof DonationAckAllocationError && err.code === 'corrupted'
+    );
+
+    // 4. Null / blocked / failing IDB throws storage_unavailable (never falls back to memory or localStorage)
+    await assert.rejects(
+      () => reserveDonationAckAtomic('8 December 2026', '8 Dec 2026, 12:10 PM', { idbFactory: null, legacyStorage: ls.storage, nowMs }),
+      (err: unknown) => err instanceof DonationAckAllocationError && err.code === 'storage_unavailable'
+    );
+    const blockedIdb = createFakeIndexedDb({ blockOpen: true });
+    await assert.rejects(
+      () => reserveDonationAckAtomic('8 December 2026', '8 Dec 2026, 12:10 PM', { idbFactory: blockedIdb.factory, legacyStorage: ls.storage, nowMs }),
+      (err: unknown) => err instanceof DonationAckAllocationError && err.code === 'contention'
+    );
+  });
+
+  it('B: clears stale pending Japa journal on replace restore, includes journal in fingerprints, rolls back failed journal removal, and excludes journal from exports', () => {
+    const staleJournal = JSON.stringify({
+      v: 1,
+      prevCount: 107,
+      prevMalas: 5,
+      nextCount: 0,
+      nextMalas: 6,
+    });
+    const backupPayload = {
+      format: BACKUP_FORMAT_ID as typeof BACKUP_FORMAT_ID,
+      version: BACKUP_SCHEMA_VERSION as typeof BACKUP_SCHEMA_VERSION,
+      exportedAt: '2026-12-27T10:00:00.000Z',
+      appVersion: '2.6.0',
+      data: {
+        japa: { currentCount: 107, totalMalas: 6 },
+      },
+    };
+
+    // Scenario 1: Replace restore 107/6 over raw 107/6 + stale journal {107/5 -> 0/6} clears journal so loadJapaProgress returns 107/6 (NOT 0/6)
+    const ls1 = createMapStorage({
+      [JAPA_COUNT_KEY]: '107',
+      [TOTAL_MALAS_KEY]: '6',
+      [JAPA_STATE_JOURNAL_KEY]: staleJournal,
+    });
+    const preview1 = inspectBackupConflicts(backupPayload, ls1.storage);
+    assert.equal(preview1.conflicts.japa, true, 'Pending journal must surface as a Japa conflict even when raw count/malas match');
+    assert.equal(preview1.recoveryRequiredForReplace, true);
+    const res1 = restorePersonalBackup(
+      backupPayload,
+      { conflictStrategy: 'replace', expectedPreview: preview1, recoveryConfirmed: true },
+      ls1.storage
+    );
+    assert.equal(res1.ok, true);
+    assert.equal(ls1.data.has(JAPA_STATE_JOURNAL_KEY), false, 'Replace restore must delete stale pending Japa journal');
+    const loaded1 = loadJapaProgress(ls1.storage);
+    assert.equal(loaded1.japaCount, 107, 'Restored 107/6 must NOT be overwritten to 0/6 by stale journal');
+    assert.equal(loaded1.totalMalas, 6);
+
+    // Scenario 2: Replace restore over raw 50/2 + stale journal
+    const ls2 = createMapStorage({
+      [JAPA_COUNT_KEY]: '50',
+      [TOTAL_MALAS_KEY]: '2',
+      [JAPA_STATE_JOURNAL_KEY]: staleJournal,
+    });
+    const preview2 = inspectBackupConflicts(backupPayload, ls2.storage);
+    const res2 = restorePersonalBackup(
+      backupPayload,
+      { conflictStrategy: 'replace', expectedPreview: preview2, recoveryConfirmed: true },
+      ls2.storage
+    );
+    assert.equal(res2.ok, true);
+    assert.equal(ls2.data.has(JAPA_STATE_JOURNAL_KEY), false);
+    const loaded2 = loadJapaProgress(ls2.storage);
+    assert.equal(loaded2.japaCount, 107);
+    assert.equal(loaded2.totalMalas, 6);
+
+    // Scenario 3: Cross-tab pending journal written after preview invalidates both conflictFingerprint & recoveryFingerprint
+    const ls3 = createMapStorage({
+      [JAPA_COUNT_KEY]: '10',
+      [TOTAL_MALAS_KEY]: '1',
+    });
+    const preview3 = inspectBackupConflicts(backupPayload, ls3.storage);
+    ls3.data.set(JAPA_STATE_JOURNAL_KEY, staleJournal);
+    const staleRes = restorePersonalBackup(
+      backupPayload,
+      { conflictStrategy: 'replace', expectedPreview: preview3, recoveryConfirmed: true },
+      ls3.storage
+    );
+    assert.equal(staleRes.ok, false);
+    if (!staleRes.ok) {
+      assert.ok(
+        staleRes.errorType === 'conflict_changed' || staleRes.errorType === 'recovery_stale',
+        `Expected conflict_changed or recovery_stale, got ${staleRes.errorType}`
+      );
+    }
+
+    // Scenario 4: Failed removeItem(JAPA_STATE_JOURNAL_KEY) rolls back both Japa keys and journal cleanly
+    const ls4 = createMapStorage({
+      [JAPA_COUNT_KEY]: '50',
+      [TOTAL_MALAS_KEY]: '2',
+      [JAPA_STATE_JOURNAL_KEY]: staleJournal,
+    });
+    const preview4 = inspectBackupConflicts(backupPayload, ls4.storage);
+    ls4.setThrowOnRemove(JAPA_STATE_JOURNAL_KEY);
+    const rollbackRes = restorePersonalBackup(
+      backupPayload,
+      { conflictStrategy: 'replace', expectedPreview: preview4, recoveryConfirmed: true },
+      ls4.storage
+    );
+    assert.equal(rollbackRes.ok, false);
+    assert.equal(ls4.data.get(JAPA_COUNT_KEY), '50', 'Rollback must restore original japa count');
+    assert.equal(ls4.data.get(TOTAL_MALAS_KEY), '2', 'Rollback must restore original total malas');
+    assert.equal(ls4.data.get(JAPA_STATE_JOURNAL_KEY), staleJournal, 'Rollback must preserve original journal');
+
+    // Scenario 5: Export strictly excludes swami_japa_state_journal_v1
+    const exported = exportPersonalBackup(ls4.storage);
+    assert.equal(exported.ok, true);
+    if (exported.ok) {
+      assert.equal(exported.json.includes(JAPA_STATE_JOURNAL_KEY), false, 'Exported backup JSON must exclude pending journal key');
+    }
+  });
+
+  it('C/D/F: preserves full Rahu Kaal range, unsupported-year banner text, and 44px Header targets without truncation', () => {
+    const calSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CalendarView.tsx'), 'utf8');
+    const rahuIdx = calSrc.indexOf('title={previewRahu.formattedRange}');
+    assert.ok(rahuIdx > 0);
+    const rahuSection = calSrc.slice(rahuIdx - 600, rahuIdx + 120);
+    assert.ok(rahuSection.includes('col-span-2 sm:col-span-1 lg:col-span-2'));
+    assert.ok(!rahuSection.includes('truncate'));
+    assert.ok(rahuSection.includes('whitespace-normal'));
+
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSrc.includes('cleanupObsoleteOfflineCacheEntries()'));
+    const bannerIdx = appSrc.lastIndexOf('todayInfo.civilDateStr');
+    assert.ok(bannerIdx > 0);
+    const bannerBlock = appSrc.slice(bannerIdx - 420, bannerIdx + 500);
+    assert.ok(bannerBlock.includes('whitespace-normal leading-snug'));
+    assert.ok(bannerBlock.includes('leading-snug whitespace-normal break-words'));
+    assert.ok(bannerBlock.includes('todayOccasionText'));
+
+    const headerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Header.tsx'), 'utf8');
+    assert.ok(headerSrc.includes('min-[360px]:flex-nowrap'));
+    assert.ok(headerSrc.includes('leading-tight truncate'));
+    assert.ok(headerSrc.includes('min-h-[40px]'));
+    assert.ok(headerSrc.includes('<span>{t(\'today\')}</span>'));
+  });
+
+  it('E: prunes obsolete snapshot and Workbox-duplicated entries without touching Workbox, video/font caches, or user notes', async () => {
+    const cachesMap = new Map<string, Map<string, Response>>();
+    const ensure = (name: string) => {
+      if (!cachesMap.has(name)) cachesMap.set(name, new Map());
+      return cachesMap.get(name)!;
+    };
+    const workbox = ensure('workbox-precache-v2-https://example.local/');
+    const coreCal = ensure(CALENDAR_PRECACHE_CACHE_NAME);
+    const sevaAssets = ensure('swami-offline-seva-assets-v1');
+    const fonts = ensure('google-fonts-cache');
+
+    // Seed Workbox with all core assets & manifest URLs
+    for (const u of new Set([...CORE_CALENDAR_PRECACHE_URLS, ...OFFLINE_SEVA_CORE_URLS])) {
+      workbox.set(u, new Response(`wb-${u}`, { status: 200 }));
+    }
+    // Seed obsolete snapshot & duplicates in manual caches
+    coreCal.set(CALENDAR_PRECACHE_SNAPSHOT_URL, new Response('1.3mb-unused', { status: 200 }));
+    for (const u of CORE_CALENDAR_PRECACHE_URLS) {
+      coreCal.set(u, new Response(`dup-${u}`, { status: 200 }));
+    }
+    for (const u of OFFLINE_SEVA_CORE_URLS) {
+      sevaAssets.set(u, new Response(`dup-seva-${u}`, { status: 200 }));
+    }
+    sevaAssets.set('/custom-offline-only.mp3', new Response('keep-me', { status: 200 }));
+    fonts.set('/devanagari.woff2', new Response('font-ok', { status: 200 }));
+
+    const origCaches = (globalThis as Record<string, unknown>).caches;
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      value: {
+        async keys() {
+          return Array.from(cachesMap.keys());
+        },
+        async open(name: string) {
+          const m = ensure(name);
+          return {
+            async keys() {
+              return Array.from(m.keys()).map(u => ({ url: u }));
+            },
+            async match(req: string) {
+              return m.get(req);
+            },
+            async put(req: string, res: Response) {
+              m.set(req, res);
+            },
+            async delete(req: string) {
+              return m.delete(req);
+            },
+          };
+        },
+        async delete(name: string) {
+          return cachesMap.delete(name);
+        },
+        async match(req: string) {
+          for (const m of cachesMap.values()) {
+            const hit = m.get(req);
+            if (hit) return hit;
+          }
+          return undefined;
+        },
+      },
+    });
+
+    try {
+      const cleanup = await cleanupObsoleteOfflineCacheEntries();
+      assert.ok(cleanup.removedSnapshot, 'Obsolete 1.33 MiB calendar JSON snapshot must be deleted');
+      assert.ok(cleanup.removedDuplicateUrls.length >= CORE_CALENDAR_PRECACHE_URLS.length);
+      assert.equal(cachesMap.has(CALENDAR_PRECACHE_CACHE_NAME), false, 'Empty legacy core calendar cache must be deleted');
+      assert.equal(sevaAssets.has('/custom-offline-only.mp3'), true, 'Non-duplicate offline entries must be preserved');
+      assert.equal(fonts.has('/devanagari.woff2'), true, 'Font cache must never be touched');
+      assert.equal(workbox.size, new Set([...CORE_CALENDAR_PRECACHE_URLS, ...OFFLINE_SEVA_CORE_URLS]).size, 'Workbox precache must never be modified');
+
+      // Core calendar offline check still succeeds via Workbox with zero duplication written
+      const report = await precacheCoreCalendarData();
+      assert.equal(report.status, 'ready');
+      assert.equal(report.calendarDaysCached, 1096);
+      assert.equal(report.dattaSaptahDaysCached, 9);
+      assert.equal(cachesMap.has(CALENDAR_PRECACHE_CACHE_NAME), false, 'Must reuse Workbox copies without recreating duplicate manual cache');
+    } finally {
+      if (origCaches === undefined) {
+        delete (globalThis as Record<string, unknown>).caches;
+      } else {
+        Object.defineProperty(globalThis, 'caches', { configurable: true, value: origCaches });
+      }
+    }
+  });
+});
+
+describe('Suite 36: MP077 Owner Experience Corrections', () => {
+  it('A: restores exact compact pre-MP074 Header preserving all controls', () => {
+    const headerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Header.tsx'), 'utf8');
+    assert.ok(headerSrc.includes('min-[360px]:flex-nowrap'));
+    assert.ok(headerSrc.includes('leading-tight truncate'));
+    assert.ok(headerSrc.includes('onOpenSplash'));
+    assert.ok(headerSrc.includes('setLanguage'));
+    assert.ok(headerSrc.includes('onOpenOfflineVault'));
+    assert.ok(headerSrc.includes('onOpenNotifications'));
+    assert.ok(headerSrc.includes('onOpenSearch'));
+    assert.ok(headerSrc.includes('onGoToToday'));
+    assert.ok(headerSrc.includes('PWAInstallButton'));
+    assert.ok(!headerSrc.includes('min-[440px]:flex-nowrap'));
+  });
+
+  it('B: unwraps nested Tesseract defaults and distinguishes worker/asset init failure from unreadable screenshots', async () => {
+    const { runOnDeviceDonationOcr } = await import('./donationOcrEngine');
+    const makeFakeFile = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'pay.png', { type: 'image/png' });
+    const fakeDecode = async () => ({
+      canvas: {
+        width: 100,
+        height: 100,
+        getContext: () => null,
+      } as unknown as HTMLCanvasElement,
+      width: 100,
+      height: 100,
+    });
+
+    // Double-nested CJS/ESM default wrapper resolves cleanly; createWorker failure maps to engine_assets_unavailable (NOT ocr_failed)
+    let seenOpts: Record<string, unknown> | null = null;
+    await assert.rejects(
+      () =>
+        runOnDeviceDonationOcr(makeFakeFile(), {
+          _deps: {
+            decodeImage: fakeDecode,
+            loadTesseract: async () => ({
+              default: {
+                default: {
+                  OEM: { LSTM_ONLY: 1 },
+                  PSM: { AUTO: 3, SINGLE_LINE: 7, SINGLE_BLOCK: 6, SPARSE_TEXT: 11 },
+                  createWorker: async (_langs: unknown, _oem: unknown, opts: Record<string, unknown>) => {
+                    seenOpts = opts;
+                    throw new Error('Failed to fetch worker script');
+                  },
+                },
+              },
+            }),
+          },
+        }),
+      (err: unknown) => (err as { code?: string })?.code === 'engine_assets_unavailable'
+    );
+    assert.ok(seenOpts && String((seenOpts as Record<string, unknown>).workerPath).endsWith('/ocr/worker.min.js'));
+    assert.ok(seenOpts && !String((seenOpts as Record<string, unknown>).workerPath).startsWith('null/'));
+
+    // Dynamic import failure maps to engine_load_failed (never ocr_failed)
+    await assert.rejects(
+      () =>
+        runOnDeviceDonationOcr(makeFakeFile(), {
+          _deps: {
+            decodeImage: fakeDecode,
+            loadTesseract: async () => {
+              throw new TypeError('Failed to fetch dynamically imported module');
+            },
+          },
+        }),
+      (err: unknown) => (err as { code?: string })?.code === 'engine_load_failed'
+    );
+
+    const donationSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/kendra/DonationView.tsx'), 'utf8');
+    assert.ok(donationSrc.includes('engine_assets_unavailable'));
+    assert.ok(donationSrc.includes('Your screenshot was not rejected'));
+    assert.ok(!donationSrc.includes('Could not load the on-device OCR engine. Please check your internet connection'));
+  });
+
+  it('C: wires consistent browser/hardware Back layers across nested Stotra, Mantra, Granth, Kendra, and Seva readers', () => {
+    const stotraSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/StotraSangrahView.tsx'), 'utf8');
+    const mantraSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MantraVibhagReader.tsx'), 'utf8');
+    const granthSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/GranthSangrahView.tsx'), 'utf8');
+    const kendraSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MuhuratAndSevaMargView.tsx'), 'utf8');
+    const sevaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/NityaSevaView.tsx'), 'utf8');
+    assert.ok(stotraSrc.includes("useBackLayer(selectedStotraId !== null, 'stotra-reader', 'subview'"));
+    assert.ok(mantraSrc.includes("useBackLayer(focusedItem !== null, 'mantra-focus', 'subview'"));
+    assert.ok(granthSrc.includes("'granth-index'"));
+    assert.ok(granthSrc.includes("'granth-reader'"));
+    assert.ok(kendraSrc.includes("'kendra-subview'"));
+    assert.ok(sevaSrc.includes("'nitya-seva-subview'"));
+  });
+
+  it('D/E: removes internal AI/proofread/editorial/U-01 labels from public Granth UI and catalog notices', () => {
+    const sangrahSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/GranthSangrahView.tsx'), 'utf8');
+    const readerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/GranthReaderView.tsx'), 'utf8');
+    const catalogSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/data/granth/granthCatalog.ts'), 'utf8');
+    for (const [label, src] of [
+      ['GranthSangrahView', sangrahSrc],
+      ['GranthReaderView', readerSrc],
+      ['granthCatalog', catalogSrc],
+    ] as const) {
+      const codeOnly = src.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+      assert.ok(!/AI-proofread|AI-प्रूफरीड/i.test(codeOnly), `${label} must not expose AI-proofread text`);
+      assert.ok(!/Owner Verification Pending|मालक पडताळणी प्रलंबित/i.test(codeOnly), `${label} must not expose owner verification labels`);
+      assert.ok(!/with owner approval|मालकांच्या मान्यतेनुसार/i.test(codeOnly), `${label} must not expose owner approval notes`);
+      assert.ok(!/granth-editorial-notes|संपादकीय टिपा|Editorial Notes/i.test(codeOnly), `${label} must hide editorial notes panel`);
+    }
+    assert.ok(!/U-01/.test(sangrahSrc), 'GranthSangrahView must not display U-01 ID');
+    assert.ok(!/U-01/.test(catalogSrc), 'granthCatalog must not display U-01 ID');
+    assert.ok(readerSrc.includes('Please refer to the printed book'));
+    assert.ok(readerSrc.includes('मूळ ग्रंथातून वाचन करावे'));
+  });
+});
+
 

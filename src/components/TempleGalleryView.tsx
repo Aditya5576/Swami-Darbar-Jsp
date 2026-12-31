@@ -6,6 +6,7 @@ import {
   TEMPLE_SEED_PHOTOS,
   isValidGooglePhotoBaseUrl,
   buildGooglePhotoUrl,
+  countNewlyAddedPhotos,
 } from '../data/templeGallery';
 import { toMarathiDigits } from '../data/saramrut';
 import { useLanguage } from '../context/LanguageContext';
@@ -44,10 +45,15 @@ function sanitizePhotos(items: unknown): TemplePhoto[] {
     const baseUrl = typeof item.baseUrl === 'string' ? item.baseUrl.trim() : '';
     if (!isValidGooglePhotoBaseUrl(baseUrl) || seen.has(baseUrl)) continue;
     seen.add(baseUrl);
+    const takenAt =
+      typeof item.takenAt === 'number' && Number.isFinite(item.takenAt) && item.takenAt > 0
+        ? item.takenAt
+        : undefined;
     clean.push({
       id: typeof item.id === 'string' && item.id ? item.id : `photo-${clean.length + 1}`,
       baseUrl,
       index: clean.length + 1,
+      ...(takenAt ? { takenAt } : {}),
     });
   }
   return clean;
@@ -76,6 +82,8 @@ export const TempleGalleryView: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncOrder, setSyncOrder] = useState<'newest' | 'album' | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -86,8 +94,8 @@ export const TempleGalleryView: React.FC = () => {
     lightboxCloseBtnRef
   );
   const touchStartX = useRef<number | null>(null);
-  const photosCountRef = useRef(photos.length);
-  photosCountRef.current = photos.length;
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
 
   const totalCount = photos.length;
   const safeIndex = totalCount > 0 ? Math.min(activeIndex, totalCount - 1) : 0;
@@ -122,7 +130,7 @@ export const TempleGalleryView: React.FC = () => {
           ? '/api/gallery/temple-photos?refresh=1'
           : '/api/gallery/temple-photos';
         const res = await fetch(endpoint, {
-          cache: manual ? 'no-store' : 'default',
+          cache: 'no-store',
           signal: controller.signal,
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -131,8 +139,17 @@ export const TempleGalleryView: React.FC = () => {
         const validList = sanitizePhotos(data.photos);
 
         if (validList.length > 0) {
-          const prevCount = photosCountRef.current;
+          const added = countNewlyAddedPhotos(photosRef.current, validList);
           setPhotos(validList);
+          if (added > 0 && photosRef.current.length > 0) {
+            setActiveIndex(0);
+          }
+          if (data.fetchedAt) {
+            setLastSyncedAt(data.fetchedAt);
+          }
+          if (data.order) {
+            setSyncOrder(data.order);
+          }
           try {
             localStorage.setItem(GALLERY_CACHE_KEY, JSON.stringify(validList));
           } catch {
@@ -140,27 +157,39 @@ export const TempleGalleryView: React.FC = () => {
           }
 
           if (manual) {
-            const added = Math.max(0, validList.length - prevCount);
+            const sourceNote =
+              data.source === 'fallback'
+                ? language === 'mr'
+                  ? ' · Google Photos थेट जोडणी तात्पुरती उपलब्ध नाही'
+                  : ' · Live album temporarily unavailable'
+                : '';
             setSyncMessage(
               added > 0
                 ? language === 'mr'
-                  ? `${toMarathiDigits(added)} नवीन फोटो जोडले गेले · एकूण ${toMarathiDigits(validList.length)} फोटो`
-                  : `${added} new photo${added > 1 ? 's' : ''} added · ${validList.length} total`
+                  ? `${toMarathiDigits(added)} नवीन फोटो जोडले गेले · एकूण ${toMarathiDigits(validList.length)} फोटो${sourceNote}`
+                  : `${added} new photo${added > 1 ? 's' : ''} added · ${validList.length} total${sourceNote}`
                 : language === 'mr'
-                ? `अल्बम अद्ययावत आहे · एकूण ${toMarathiDigits(validList.length)} मंदिर छायाचित्रे`
-                : `Album up to date · ${validList.length} temple photos`
+                ? `अल्बम अद्ययावत आहे · एकूण ${toMarathiDigits(validList.length)} मंदिर छायाचित्रे${sourceNote}`
+                : `Album up to date · ${validList.length} temple photos${sourceNote}`
             );
-            window.setTimeout(() => setSyncMessage(null), 3500);
+            window.setTimeout(() => setSyncMessage(null), 4000);
           }
+        } else if (manual) {
+          setSyncMessage(
+            language === 'mr'
+              ? 'या शेअर केलेल्या अल्बममध्ये सध्या कोणतेही सार्वजनिक फोटो दिसत नाहीत.'
+              : 'No public photos are currently visible in the shared album.'
+          );
+          window.setTimeout(() => setSyncMessage(null), 4000);
         }
       } catch {
         if (manual) {
           setSyncMessage(
             language === 'mr'
-              ? 'कनेक्शन धीमे आहे · सेव्ह केलेले फोटो दाखवत आहे'
-              : 'Slow or offline connection · showing saved photos'
+              ? 'कनेक्शन धीमे आहे किंवा अल्बम सिंक करता आला नाही · सेव्ह केलेले फोटो दाखवत आहे'
+              : 'Slow connection or album sync failed · showing saved photos'
           );
-          window.setTimeout(() => setSyncMessage(null), 3500);
+          window.setTimeout(() => setSyncMessage(null), 4000);
         }
       } finally {
         window.clearTimeout(timer);
@@ -470,8 +499,14 @@ export const TempleGalleryView: React.FC = () => {
             </h3>
             <p className="text-[11px] text-slate-500 font-medium tabular-nums mt-0.5 truncate">
               {language === 'mr'
-                ? `एकूण ${toMarathiDigits(totalCount)} मंदिर फोटो · पाहण्यासाठी टॅप करा`
-                : `${totalCount} temple photos · Tap any photo to view`}
+                ? `एकूण ${toMarathiDigits(totalCount)} मंदिर फोटो${syncOrder === 'newest' ? ' · नवीन फोटो प्रथम' : ''} · पाहण्यासाठी टॅप करा`
+                : `${totalCount} temple photos${syncOrder === 'newest' ? ' · Newest first' : ''} · Tap any photo to view`}
+              {lastSyncedAt
+                ? ` · ${new Date(lastSyncedAt).toLocaleTimeString(language === 'mr' ? 'mr-IN' : 'en-IN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}`
+                : ''}
             </p>
           </div>
 

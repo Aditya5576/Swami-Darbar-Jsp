@@ -1,7 +1,7 @@
 import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
 import type { DayData } from '../types/calendar';
 import type { GranthId } from '../data/granth/granthTypes';
-import type { NityaSevaViewId } from './NityaSevaView';
+import type { NityaSevaViewId, SevaLaunchDetail } from './NityaSevaView';
 import type { KendraTabId } from './MuhuratAndSevaMargView';
 import { searchYear } from '../utils/calendarLogic';
 import { GRANTH_CATALOG, GRANTH_SECTIONS_META } from '../data/granth/granthCatalog';
@@ -31,7 +31,7 @@ export interface SearchModalProps {
   onClose: () => void;
   onSelectDay: (day: DayData) => void;
   onSelectGranth?: (granthId: GranthId, sectionId?: string | null, adhyayId?: number | null) => void;
-  onSelectSevaTab?: (tab: NityaSevaViewId) => void;
+  onSelectSevaTab?: (tab: NityaSevaViewId, detail?: SevaLaunchDetail) => void;
   onSelectKendraTab?: (tab: KendraTabId) => void;
 }
 
@@ -243,7 +243,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           subtitle: isMr ? st.subtitleMr : st.subtitleEn,
           score,
           onOpen: () => {
-            onSelectSevaTab?.('stotra_sangrah');
+            onSelectSevaTab?.('stotra_sangrah', { stotraId: st.id });
             onClose();
           },
         });
@@ -267,7 +267,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           subtitle: m.verses[0]?.slice(0, 64) ?? '',
           score,
           onOpen: () => {
-            onSelectSevaTab?.('mantra_vibhag');
+            onSelectSevaTab?.('mantra_vibhag', { mantraId: m.id });
             onClose();
           },
         });
@@ -292,7 +292,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           subtitle: isMr ? doc.subtitleMr : doc.subtitleEn,
           score,
           onOpen: () => {
-            onSelectSevaTab?.('aarti');
+            onSelectSevaTab?.('aarti', { aartiDocId: doc.id });
             onClose();
           },
         });
@@ -310,7 +310,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
             subtitle: isMr ? doc.titleMr : doc.titleEn,
             score: secScore + 5,
             onOpen: () => {
-              onSelectSevaTab?.('aarti');
+              onSelectSevaTab?.('aarti', { aartiDocId: doc.id, aartiSectionIndex: sIdx });
               onClose();
             },
           });
@@ -418,7 +418,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
   if (!isOpen) return null;
 
-  const isEstimatedYear = currentYear !== 2026;
+  const isEstimatedYear = currentYear !== 2026 && currentYear !== 2027;
 
   const counts = {
     all: allResults.length,

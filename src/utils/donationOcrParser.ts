@@ -1158,60 +1158,441 @@ export type DonorValidationErrorCode =
   | 'donor_name_matches_beneficiary_warning'
   | 'city_required';
 
+export type DonationBeneficiaryStatus =
+  | 'official_match'
+  | 'unverified_missing'
+  | 'wrong_beneficiary';
+
 export type DonorFormValidationResult =
-  | { valid: true; donorName: string; city: string; mode: 'official' | 'dev_test' }
+  | {
+      valid: true;
+      donorName: string;
+      city: string;
+      mode: 'official' | 'dev_test';
+      beneficiaryStatus: DonationBeneficiaryStatus;
+      beneficiaryUnverified: boolean;
+    }
   | {
       valid: false;
       errors: DonorValidationErrorCode[];
     };
 
-const DARBAR_BENEFICIARY_TOKENS = [
-  'swami',
-  'samarth',
-  'darbar',
-  'seva',
-  'jaysingpur',
+const STRONG_OFFICIAL_BENEFICIARY_IDS = [
   'getepay',
-  'vvsb',
   'sb0354302',
-  'स्वामी',
-  'समर्थ',
-  'दरबार',
-  'सेवा',
-  'जयसिंगपूर',
+  'vvsbbank',
+  'getepay.gvi.sb0354302@vvsbbank',
 ];
 
+const COMMERCIAL_DISQUALIFIER_LATIN = new Set([
+  'store',
+  'stores',
+  'medical',
+  'medicals',
+  'pharmacy',
+  'chemist',
+  'chemists',
+  'hotel',
+  'hotels',
+  'restaurant',
+  'restaurants',
+  'cafe',
+  'bakery',
+  'sweet',
+  'sweets',
+  'dairy',
+  'kirana',
+  'mart',
+  'supermarket',
+  'shop',
+  'shops',
+  'emporium',
+  'trader',
+  'traders',
+  'trading',
+  'enterprise',
+  'enterprises',
+  'agency',
+  'agencies',
+  'hospital',
+  'hospitals',
+  'clinic',
+  'clinics',
+  'lab',
+  'labs',
+  'diagnostic',
+  'diagnostics',
+  'electronics',
+  'mobile',
+  'mobiles',
+  'motor',
+  'motors',
+  'auto',
+  'automobiles',
+  'garage',
+  'jeweller',
+  'jewellers',
+  'jewellery',
+  'salon',
+  'parlour',
+  'parlor',
+  'hardware',
+  'garment',
+  'garments',
+  'textile',
+  'textiles',
+  'saree',
+  'sarees',
+  'fashion',
+  'footwear',
+  'furniture',
+  'studio',
+  'travel',
+  'travels',
+  'tour',
+  'tours',
+  'transport',
+  'logistics',
+  'finance',
+  'finserv',
+  'capital',
+  'services',
+  'solutions',
+  'technologies',
+  'infotech',
+  'pvt',
+  'ltd',
+  'llp',
+  'inc',
+  'corp',
+  'company',
+  'royal',
+  'palace',
+  'dhaba',
+  'bar',
+  'liquor',
+  'wine',
+  'petrol',
+  'fuel',
+  'gas',
+  'courier',
+  'classes',
+  'academy',
+  'coaching',
+  'gym',
+  'fitness',
+  'realestate',
+  'builder',
+  'builders',
+  'developer',
+  'developers',
+  'property',
+  'properties',
+  'optical',
+  'opticals',
+  'dental',
+  'general',
+  'provision',
+  'provisions',
+  'bazaar',
+  'bazar',
+  'stall',
+  'center',
+  'centre',
+  'caterer',
+  'caterers',
+  'catering',
+  'event',
+  'events',
+  'decoration',
+  'printing',
+  'xerox',
+  'collection',
+  'collections',
+  'beauty',
+  'spa',
+  'laundry',
+  'plumbing',
+  'electric',
+  'electrical',
+  'electricals',
+  'paint',
+  'paints',
+  'tyre',
+  'tyres',
+  'agro',
+  'fertilizer',
+  'fertilizers',
+  'seed',
+  'seeds',
+  'nursery',
+  'poultry',
+  'meat',
+  'chicken',
+  'mutton',
+  'fish',
+  'fruit',
+  'fruits',
+  'vegetable',
+  'vegetables',
+  'juice',
+  'tea',
+  'coffee',
+  'pizza',
+  'burger',
+  'fastfood',
+  'snack',
+  'snacks',
+  'icecream',
+  'paan',
+  'pan',
+  'communications',
+  'telecom',
+  'stationery',
+  'bookshop',
+  'bookstore',
+  'footwears',
+  'plastics',
+  'steel',
+  'cement',
+  'marble',
+  'granite',
+  'tiles',
+  'plywood',
+  'glass',
+  'motorsport',
+  'club',
+  'resort',
+  'lodge',
+  'inn',
+  'mess',
+  'canteen',
+  'bhojanalay',
+  'bhojanalaya',
+  'bakery',
+  'milk',
+  'flour',
+  'oil',
+  'spices',
+  'grocery',
+  'groceries',
+  'superstore',
+  'retail',
+  'wholesale',
+  'distributors',
+  'distributor',
+  'suppliers',
+  'supplier',
+  'associates',
+  'consultancy',
+  'consulting',
+  'ventures',
+  'industries',
+  'engineering',
+  'works',
+  'workshop',
+  'fabricators',
+  'fabrication',
+  'packaging',
+  'chemicals',
+  'pharma',
+  'healthcare',
+  'medicos',
+  'diagnostics',
+  'computers',
+  'systems',
+  'software',
+  'digital',
+  'media',
+  'marketing',
+  'advertising',
+  'graphics',
+  'photo',
+  'photography',
+]);
+
+const COMMERCIAL_DISQUALIFIER_DEVANAGARI = [
+  'स्टोअर',
+  'स्टोअर्स',
+  'मेडिकल',
+  'फार्मसी',
+  'हॉटेल',
+  'रेस्टॉरंट',
+  'कॅफे',
+  'बेकरी',
+  'स्वीट्स',
+  'डेअरी',
+  'किराणा',
+  'मार्ट',
+  'शॉप',
+  'ट्रेडर्स',
+  'एंटरप्रायझेस',
+  'एजन्सी',
+  'हॉस्पिटल',
+  'क्लिनिक',
+  'इलेक्ट्रॉनिक्स',
+  'मोटर्स',
+  'ज्वेलर्स',
+  'हार्डवेअर',
+  'गारमेंट्स',
+  'टेक्सटाईल',
+  'साडी',
+  'ट्रॅव्हल्स',
+  'जनरल',
+  'प्रोव्हिजन',
+  'फूड',
+  'स्नॅक्स',
+  'चहा',
+  'ब्युटी',
+  'सलून',
+  'लिमिटेड',
+  'कंपनी',
+  'भोजनालय',
+  'लाँड्री',
+  'ऑप्टिकल',
+  'फर्निचर',
+  'मोबाईल',
+  'कलेक्शन',
+  'बिल्डर्स',
+  'फायनान्स',
+  'सर्व्हिसेस',
+  'प्रिंटिंग',
+  'झेरॉक्स',
+  'पॅलेस',
+  'ढाबा',
+  'लॉज',
+  'रिसॉर्ट',
+  'मिल्क',
+  'सुपरमार्केट',
+  'ड्रायफ्रुट्स',
+  'ऑटो',
+  'गॅरेज',
+  'स्टुडिओ',
+  'डिजिटल',
+  'ॲग्रो',
+  'अॅग्रो',
+  'नर्सरी',
+];
+
+function normalizeForPayeeMatch(value: string): string {
+  return sanitizeUntrustedText(value, 140)
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenizePayee(value: string): string[] {
+  return value
+    .split(/[^a-z0-9\u0900-\u097f]+/)
+    .map(t => t.trim())
+    .filter(t => t.length > 0);
+}
+
 /**
- * Returns true ONLY when OCR clearly detected a payee/beneficiary string that
- * shares zero tokens with the confirmed Darbar/Getepay UPI identity (and exactUpiPayeeName if set).
- * Unreadable / null beneficiary names return false to avoid false rejections.
+ * Classifies an OCR-detected beneficiary/payee string into:
+ * - `'official_match'`: matches exact configured official VPA / merchant ID / `exactUpiPayeeName`,
+ *   or a specific multi-token Darbar identity with no disqualifying commercial indicators.
+ * - `'unverified_missing'`: null, unreadable, too short, or generic UPI UI fragment (must show
+ *   explicit provisional beneficiary-unverified warning in UI & generated PDF).
+ * - `'wrong_beneficiary'`: identifiable unrelated payee, including commercial names containing
+ *   generic words such as "Swami", "Seva", or "Darbar".
+ */
+export function classifyDonationBeneficiary(
+  detectedName: string | null | undefined,
+  config?: Readonly<OfficialDonationConfig>
+): DonationBeneficiaryStatus {
+  if (!detectedName) return 'unverified_missing';
+  const cleaned = normalizeForPayeeMatch(detectedName);
+  if (cleaned.length < 3) return 'unverified_missing';
+
+  // Ignore generic UI fragments or punctuation-only strings that are not actual payee names
+  if (
+    /^(?:upi|bank|verified|paid|sent|completed|successful|n\/a|na|unknown|merchant|payee|beneficiary|receiver|प्राप्तकर्ता|यशस्वी|पूर्ण)$/.test(
+      cleaned
+    )
+  ) {
+    return 'unverified_missing';
+  }
+  if (!/[a-z\u0900-\u097f]/i.test(cleaned)) {
+    return 'unverified_missing';
+  }
+
+  const compactCleaned = cleaned.replace(/[^a-z0-9\u0900-\u097f]+/g, '');
+  const tokens = tokenizePayee(cleaned);
+  const tokenSet = new Set(tokens);
+
+  // 1. Exact configured official UPI payee name (when owner supplies it)
+  if (config?.exactUpiPayeeName) {
+    const exactNorm = normalizeForPayeeMatch(config.exactUpiPayeeName);
+    const exactCompact = exactNorm.replace(/[^a-z0-9\u0900-\u097f]+/g, '');
+    if (
+      exactNorm.length >= 4 &&
+      (cleaned === exactNorm || compactCleaned === exactCompact || cleaned.includes(exactNorm))
+    ) {
+      return 'official_match';
+    }
+  }
+
+  // 2. Strong official merchant / VPA identifiers (never generic words)
+  if (config?.officialUpiDisplay) {
+    const upiNorm = normalizeForPayeeMatch(config.officialUpiDisplay);
+    const upiCompact = upiNorm.replace(/[^a-z0-9\u0900-\u097f]+/g, '');
+    if (upiNorm.length >= 8 && (cleaned.includes(upiNorm) || compactCleaned.includes(upiCompact))) {
+      return 'official_match';
+    }
+  }
+  for (const strongId of STRONG_OFFICIAL_BENEFICIARY_IDS) {
+    const idCompact = strongId.replace(/[^a-z0-9]+/g, '');
+    if (cleaned.includes(strongId) || compactCleaned.includes(idCompact)) {
+      return 'official_match';
+    }
+  }
+
+  // 3. Reject commercial / business payees even when they include Swami / Seva / Darbar
+  for (const t of tokens) {
+    if (COMMERCIAL_DISQUALIFIER_LATIN.has(t)) {
+      return 'wrong_beneficiary';
+    }
+  }
+  if (COMMERCIAL_DISQUALIFIER_DEVANAGARI.some(word => cleaned.includes(word))) {
+    return 'wrong_beneficiary';
+  }
+
+  // 4. Multi-token legitimate Darbar identity match (never accepts single generic word alone)
+  const hasSwami = tokenSet.has('swami') || tokenSet.has('swamiji') || cleaned.includes('स्वामी');
+  const hasSamarth = tokenSet.has('samarth') || tokenSet.has('samartha') || cleaned.includes('समर्थ');
+  const hasDarbar = tokenSet.has('darbar') || cleaned.includes('दरबार');
+  const hasSeva = tokenSet.has('seva') || tokenSet.has('sewa') || cleaned.includes('सेवा');
+  const hasJaysingpur =
+    tokenSet.has('jaysingpur') || tokenSet.has('jaysinghpur') || cleaned.includes('जयसिंगपूर');
+  const hasKendra = tokenSet.has('kendra') || cleaned.includes('केंद्र');
+
+  const isMultiTokenDarbarMatch =
+    (hasSwami && hasSamarth && (hasDarbar || hasSeva || hasJaysingpur || hasKendra)) ||
+    (hasSwami && hasDarbar) ||
+    (hasSamarth && hasDarbar) ||
+    (hasSeva && hasDarbar) ||
+    (hasDarbar && hasJaysingpur);
+
+  if (isMultiTokenDarbarMatch) {
+    return 'official_match';
+  }
+
+  return 'wrong_beneficiary';
+}
+
+/**
+ * Returns true when OCR detected an identifiable beneficiary string that does NOT match
+ * the official Darbar/Getepay identity (including commercial payees using generic words
+ * such as "Swami", "Seva", or "Darbar").
+ * Missing / unreadable beneficiaries return false here (and are classified as
+ * `'unverified_missing'` by `classifyDonationBeneficiary` for provisional warning handling).
  */
 export function isWrongBeneficiaryDetected(
   detectedName: string | null | undefined,
   config?: Readonly<OfficialDonationConfig>
 ): boolean {
-  if (!detectedName) return false;
-  const cleaned = sanitizeUntrustedText(detectedName, 120).toLowerCase();
-  if (cleaned.length < 3) return false;
-
-  // Ignore generic UI fragments that aren't actual payee names
-  if (/^(?:upi|bank|verified|paid|sent|completed|successful)$/.test(cleaned)) {
-    return false;
-  }
-
-  const allowedTokens = new Set<string>(DARBAR_BENEFICIARY_TOKENS);
-  for (const source of [config?.exactUpiPayeeName, config?.officialUpiDisplay]) {
-    if (!source) continue;
-    const parts = source.toLowerCase().split(/[^a-z0-9\u0900-\u097f]+/).filter(p => p.length >= 4);
-    parts.forEach(p => allowedTokens.add(p));
-  }
-
-  for (const token of allowedTokens) {
-    if (cleaned.includes(token)) {
-      return false;
-    }
-  }
-  return true;
+  return classifyDonationBeneficiary(detectedName, config) === 'wrong_beneficiary';
 }
 
 export function validateDonorSubmission(input: DonorFormValidationInput): DonorFormValidationResult {
@@ -1236,14 +1617,17 @@ export function validateDonorSubmission(input: DonorFormValidationInput): DonorF
     input.ocrResult.data.paymentDate.trim().length > 0 &&
     input.ocrResult.data.paymentTime.trim().length > 0;
 
+  let beneficiaryStatus: DonationBeneficiaryStatus = 'unverified_missing';
   if (!hasAllFourEssentials) {
     errors.push('ocr_not_ready');
-  } else if (
-    gate.mode === 'official' &&
-    input.ocrResult?.status === 'ready' &&
-    isWrongBeneficiaryDetected(input.ocrResult.data.beneficiaryName, input.officialConfig)
-  ) {
-    errors.push('wrong_beneficiary');
+  } else if (input.ocrResult?.status === 'ready') {
+    beneficiaryStatus = classifyDonationBeneficiary(
+      input.ocrResult.data.beneficiaryName,
+      input.officialConfig
+    );
+    if (gate.mode === 'official' && beneficiaryStatus === 'wrong_beneficiary') {
+      errors.push('wrong_beneficiary');
+    }
   }
 
   const donorName = sanitizeUntrustedText(input.donorName, 80);
@@ -1265,5 +1649,7 @@ export function validateDonorSubmission(input: DonorFormValidationInput): DonorF
     donorName,
     city,
     mode: gate.mode,
+    beneficiaryStatus,
+    beneficiaryUnverified: beneficiaryStatus !== 'official_match',
   };
 }

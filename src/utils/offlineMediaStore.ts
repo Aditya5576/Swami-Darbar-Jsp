@@ -1,5 +1,5 @@
 import { KUMUDINI_SEED_VIDEOS } from '../data/youtubeChannel';
-import { getMonthDays } from './calendarLogic';
+import { getMonthDays, SUPPORTED_YEARS } from './calendarLogic';
 import { DATTA_JAYANTI_2026_DAYS } from '../data/dattaJayanti2026';
 import { GURUPITH_INFO } from '../data/calendar2026Data';
 
@@ -577,10 +577,101 @@ export async function verifyOfflineVaultIntegrity(): Promise<{
   }
 }
 
+async function hasVerifiedWorkboxCopy(url: string): Promise<boolean> {
+  if (typeof caches === 'undefined') return false;
+  try {
+    if (typeof caches.keys === 'function') {
+      const names = await caches.keys();
+      for (const name of names) {
+        if (!name.startsWith('workbox-precache-')) continue;
+        const wbCache = await caches.open(name);
+        const match = await wbCache.match(url, { ignoreSearch: true });
+        if (match && (match.ok || match.type === 'opaque')) return true;
+      }
+    }
+  } catch {
+    // ignore optional cache inspection errors
+  }
+  return false;
+}
+
+export const OFFLINE_SEVA_CORE_URLS = [
+  '/',
+  '/pwa-192x192.png',
+  '/pwa-512x512.png',
+  '/apple-touch-icon.png',
+  '/assets/aistudio/img_2912_1024_edcd846d.jpg',
+  '/audio/swami_samarth_chant.mp3',
+] as const;
+
+export interface ObsoleteCacheCleanupReport {
+  removedSnapshot: boolean;
+  removedDuplicateUrls: string[];
+  deletedEmptyCalendarCache: boolean;
+}
+
+/**
+ * Safely prunes confirmed obsolete app-owned manual cache entries so existing users transition
+ * cleanly without duplicating Workbox-precached assets or storing the unused 1.33 MiB calendar JSON.
+ * Strictly NEVER touches Workbox caches, font/media/gallery/YouTube caches, IndexedDB vault blobs,
+ * personal notes, or user preferences.
+ */
+export async function cleanupObsoleteOfflineCacheEntries(): Promise<ObsoleteCacheCleanupReport> {
+  const report: ObsoleteCacheCleanupReport = {
+    removedSnapshot: false,
+    removedDuplicateUrls: [],
+    deletedEmptyCalendarCache: false,
+  };
+  if (typeof caches === 'undefined') return report;
+
+  try {
+    const cacheNames = typeof caches.keys === 'function' ? await caches.keys() : [];
+
+    // 1. Clean legacy swami-core-calendar-data-v1 (unused JSON snapshot + Workbox-duplicated assets)
+    if (cacheNames.includes(CALENDAR_PRECACHE_CACHE_NAME)) {
+      const calCache = await caches.open(CALENDAR_PRECACHE_CACHE_NAME);
+      if (typeof calCache.delete === 'function') {
+        const deletedSnap = await calCache.delete(CALENDAR_PRECACHE_SNAPSHOT_URL);
+        if (deletedSnap) report.removedSnapshot = true;
+
+        for (const url of CORE_CALENDAR_PRECACHE_URLS) {
+          if (await hasVerifiedWorkboxCopy(url)) {
+            const removed = await calCache.delete(url);
+            if (removed) report.removedDuplicateUrls.push(`${CALENDAR_PRECACHE_CACHE_NAME}:${url}`);
+          }
+        }
+      }
+      if (typeof calCache.keys === 'function' && typeof caches.delete === 'function') {
+        const remaining = await calCache.keys();
+        if (remaining.length === 0) {
+          report.deletedEmptyCalendarCache = await caches.delete(CALENDAR_PRECACHE_CACHE_NAME);
+        }
+      }
+    }
+
+    // 2. Clean Workbox-duplicated core assets from swami-offline-seva-assets-v1 while keeping YouTube feed/thumbs
+    if (cacheNames.includes(OFFLINE_CACHE_NAME)) {
+      const sevaCache = await caches.open(OFFLINE_CACHE_NAME);
+      if (typeof sevaCache.delete === 'function') {
+        for (const url of OFFLINE_SEVA_CORE_URLS) {
+          if (await hasVerifiedWorkboxCopy(url)) {
+            const removed = await sevaCache.delete(url);
+            if (removed) report.removedDuplicateUrls.push(`${OFFLINE_CACHE_NAME}:${url}`);
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal cleanup; never disrupt app startup or user data
+  }
+  return report;
+}
+
 /**
  * One-tap "Prepare Offline Seva" helper:
- * Verifies active Service Worker, caches required core assets into Cache Storage,
- * verifies imported vault blobs, and optionally warms thumbnails separately.
+ * Verifies active Service Worker, verifies required core assets (reusing Workbox precache
+ * instead of storing duplicate copies), prunes obsolete manual duplicates, verifies imported
+ * vault blobs, and optionally warms thumbnails separately.
  * Reports honest ready / partial / failed status without false 100% completion.
  */
 export async function prepareOfflineSevaApp(
@@ -590,14 +681,7 @@ export async function prepareOfflineSevaApp(
   const swActive = await isServiceWorkerActive();
   const isPersisted = await requestPersistentStorage();
 
-  const coreUrls = [
-    '/',
-    '/pwa-192x192.png',
-    '/pwa-512x512.png',
-    '/apple-touch-icon.png',
-    '/assets/aistudio/img_2912_1024_edcd846d.jpg',
-    '/audio/swami_samarth_chant.mp3',
-  ];
+  const coreUrls = [...OFFLINE_SEVA_CORE_URLS];
 
   let cacheStorageAvailable = false;
   let cachedCoreCount = 0;
@@ -608,11 +692,17 @@ export async function prepareOfflineSevaApp(
   onProgress?.(40, 'core');
   if (typeof caches !== 'undefined') {
     try {
+      await cleanupObsoleteOfflineCacheEntries();
       const cache = await caches.open(OFFLINE_CACHE_NAME);
       cacheStorageAvailable = true;
 
       await Promise.all(
         coreUrls.map(async url => {
+          // Reuse verified Workbox precache copy directly — avoid duplicating assets into manual cache
+          if (await hasVerifiedWorkboxCopy(url)) {
+            cachedCoreCount++;
+            return;
+          }
           let verified = false;
           try {
             const res = await fetch(url, { cache: 'reload' });
@@ -818,9 +908,13 @@ async function notifyServiceWorkerPrecache(urls: readonly string[]): Promise<boo
 }
 
 /**
- * Explicitly refreshes & verifies the core calendar data snapshot (all 12 months of 2026,
- * 9-day Datta Jayanti Saptah schedule, Darbar Aarti schedule) plus app shell and splash/poster
- * assets in Cache Storage so devotees have 100% offline availability at network-restricted events.
+ * Explicitly verifies all bundled offline calendar data across all supported years
+ * (2026–2028, 1,096 Gregorian days), the 9-day Datta Jayanti Saptah schedule, Darbar Aarti
+ * schedule, and core app shell/splash/poster assets for offline availability.
+ *
+ * MP074: Stops duplicating the unused 1.33 MiB JSON snapshot and Workbox-precached core assets
+ * into manual Cache Storage, safely pruning legacy obsolete entries while storing fallback
+ * copies ONLY when Workbox does not already hold a verified entry.
  */
 export async function precacheCoreCalendarData(
   onProgress?: (percent: number, step: 'sw' | 'calendar' | 'assets' | 'done') => void
@@ -830,50 +924,52 @@ export async function precacheCoreCalendarData(
   const swNotified = await notifyServiceWorkerPrecache(CORE_CALENDAR_PRECACHE_URLS);
 
   onProgress?.(40, 'calendar');
-  const months2026 = Array.from({ length: 12 }, (_, idx) => getMonthDays(idx + 1, 2026));
-  const calendarDaysCached = months2026.reduce((sum, days) => sum + days.length, 0);
+  // Verify complete bundled offline calendar data in memory (zero duplicate JSON snapshot stored)
+  let calendarDaysCached = 0;
+  for (const year of SUPPORTED_YEARS) {
+    for (let m = 1; m <= 12; m += 1) {
+      calendarDaysCached += getMonthDays(m, year).length;
+    }
+  }
   const dattaSaptahDaysCached = DATTA_JAYANTI_2026_DAYS.length;
+  const aartiCount = GURUPITH_INFO.aartiTimings.length;
+  const expectedDays = 1096;
+  const bundledDataVerified =
+    calendarDaysCached === expectedDays && dattaSaptahDaysCached === 9 && aartiCount > 0;
 
   let cacheStorageAvailable = false;
   let refreshedAssetsCount = 0;
-  let snapshotCached = false;
   const missingUrls: string[] = [];
 
   if (typeof caches !== 'undefined') {
     try {
-      const cache = await caches.open(CALENDAR_PRECACHE_CACHE_NAME);
       cacheStorageAvailable = true;
+      // Safely remove legacy 1.33 MiB snapshot & Workbox-duplicated entries from prior versions
+      await cleanupObsoleteOfflineCacheEntries();
 
-      // 1. Store fresh verified core calendar JSON snapshot in Cache Storage
-      const snapshotPayload = JSON.stringify({
-        version: '2026-core-v1',
-        cachedAt: new Date().toISOString(),
-        year: 2026,
-        totalDays: calendarDaysCached,
-        dattaJayantiSaptah: DATTA_JAYANTI_2026_DAYS,
-        aartiTimings: GURUPITH_INFO.aartiTimings,
-        months: months2026,
-      });
-      await cache.put(
-        CALENDAR_PRECACHE_SNAPSHOT_URL,
-        new Response(snapshotPayload, {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'public, max-age=31536000',
-          },
-        })
-      );
-      snapshotCached = Boolean(await cache.match(CALENDAR_PRECACHE_SNAPSHOT_URL));
-
-      // 2. Force-refresh core shell, responsive WebP splash, icons, and Datta Jayanti poster
       onProgress?.(70, 'assets');
+      let fallbackCache: Cache | null = null;
+      const getFallbackCache = async () => {
+        if (!fallbackCache) {
+          fallbackCache = await caches.open(CALENDAR_PRECACHE_CACHE_NAME);
+        }
+        return fallbackCache;
+      };
+
       await Promise.all(
         CORE_CALENDAR_PRECACHE_URLS.map(async url => {
+          // 1. Prefer verified Workbox precache copy — zero duplication
+          if (await hasVerifiedWorkboxCopy(url)) {
+            refreshedAssetsCount++;
+            return;
+          }
+
+          // 2. Otherwise verify or fetch into fallback manual cache
           let ok = false;
           try {
             const res = await fetch(url, { cache: 'reload' });
-            if (res.ok) {
+            if (res && res.ok) {
+              const cache = await getFallbackCache();
               await cache.put(url, res.clone());
               ok = Boolean(await cache.match(url));
             }
@@ -881,7 +977,7 @@ export async function precacheCoreCalendarData(
             // When offline, verify existing cached entry
           }
           if (!ok) {
-            const existing = (await cache.match(url)) || (await caches.match(url));
+            const existing = await caches.match(url, { ignoreSearch: true });
             ok = Boolean(existing && (existing.ok || existing.type === 'opaque'));
           }
           if (ok) {
@@ -901,9 +997,9 @@ export async function precacheCoreCalendarData(
 
   const totalAssetsCount = CORE_CALENDAR_PRECACHE_URLS.length;
   let status: OfflineReadinessStatus;
-  if (!cacheStorageAvailable || (!snapshotCached && refreshedAssetsCount === 0)) {
+  if (!cacheStorageAvailable || refreshedAssetsCount === 0) {
     status = 'failed';
-  } else if (snapshotCached && refreshedAssetsCount === totalAssetsCount) {
+  } else if (bundledDataVerified && refreshedAssetsCount === totalAssetsCount) {
     status = 'ready';
   } else {
     status = 'partial';
@@ -926,8 +1022,8 @@ export async function precacheCoreCalendarData(
     swNotified,
     refreshedAssetsCount,
     totalAssetsCount,
-    calendarDaysCached: snapshotCached ? calendarDaysCached : 0,
-    dattaSaptahDaysCached: snapshotCached ? dattaSaptahDaysCached : 0,
+    calendarDaysCached: cacheStorageAvailable && bundledDataVerified && status !== 'failed' ? calendarDaysCached : 0,
+    dattaSaptahDaysCached: cacheStorageAvailable && bundledDataVerified && status !== 'failed' ? dattaSaptahDaysCached : 0,
     missingUrls,
     precachedAt,
   };

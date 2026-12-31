@@ -28,7 +28,8 @@ const REFRESH_COOLDOWN_MS = 3 * 1000; // 3 seconds
 const TEMPLE_ALBUM_SHARE_URL = 'https://photos.app.goo.gl/Wi3gkoXLGPUSQeeX7';
 const TEMPLE_ALBUM_TITLE = 'Swami Samarth Darbar';
 const GOOGLE_PHOTO_URL_REGEX = /https:\/\/lh3\.googleusercontent\.com\/pw\/[A-Za-z0-9_-]{20,}/g;
-const GALLERY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const GALLERY_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes (manual refresh bypasses)
+const GALLERY_REFRESH_COOLDOWN_MS = 1000; // 1 second coalescing guard
 export const MAX_PHOTO_DOWNLOAD_BYTES = 15 * 1024 * 1024; // 15 MB hard download cap
 const MAX_RSS_RESPONSE_BYTES = 1 * 1024 * 1024; // 1 MB upstream YouTube XML cap
 const MAX_GALLERY_HTML_BYTES = 5 * 1024 * 1024; // 5 MB upstream Google Photos HTML cap
@@ -93,6 +94,7 @@ interface TemplePhotoItem {
   id: string;
   baseUrl: string;
   index: number;
+  takenAt?: number;
 }
 
 const SEED_TEMPLE_PHOTOS: TemplePhotoItem[] = [
@@ -110,8 +112,9 @@ const SEED_TEMPLE_PHOTOS: TemplePhotoItem[] = [
 
 let cachedGalleryPhotos: TemplePhotoItem[] | null = null;
 let cachedGalleryTitle = TEMPLE_ALBUM_TITLE;
+let cachedGalleryOrder: 'newest' | 'album' = 'album';
 let cachedGalleryAtMs = 0;
-let inFlightGalleryPromise: Promise<{ title: string; photos: TemplePhotoItem[] }> | null = null;
+let inFlightGalleryPromise: Promise<{ title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' }> | null = null;
 
 interface ChannelVideo {
   videoId: string;
@@ -252,7 +255,83 @@ async function fetchLiveChannelVideos(): Promise<ChannelVideo[]> {
   }
 }
 
-async function fetchLiveTempleAlbumPhotos(): Promise<{ title: string; photos: TemplePhotoItem[] }> {
+function parseGooglePhotosFromHtml(html: string): { title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' } {
+  const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/);
+  const rawTitle = titleMatch?.[1] ? decodeXmlEntities(titleMatch[1]) : TEMPLE_ALBUM_TITLE;
+
+  // Primary: parse structured AF_initDataCallback('ds:1') so we get true photo timestamps
+  // and can present newly added photos first (instead of burying them at the end of a 140+ album).
+  const ds1Match = html.match(/AF_initDataCallback\(\{key:\s*'ds:1'[^}]*data:([\s\S]*?),\s*sideChannel:/);
+  if (ds1Match?.[1]) {
+    try {
+      const parsed = JSON.parse(ds1Match[1]) as unknown[];
+      const items = Array.isArray(parsed?.[1]) ? parsed[1] : [];
+      const seen = new Set<string>();
+      const collected: Array<{ id: string; baseUrl: string; takenAt: number }> = [];
+
+      for (const item of items) {
+        if (!Array.isArray(item)) continue;
+        const itemId = typeof item[0] === 'string' && /^[A-Za-z0-9_-]{8,}$/.test(item[0]) ? item[0] : '';
+        const mediaArr = Array.isArray(item[1]) ? item[1] : null;
+        const rawUrl = mediaArr && typeof mediaArr[0] === 'string' ? mediaArr[0].trim() : '';
+        if (!/^https:\/\/lh3\.googleusercontent\.com\/pw\/[A-Za-z0-9_-]{20,}$/.test(rawUrl)) continue;
+        if (seen.has(rawUrl)) continue;
+        seen.add(rawUrl);
+        const rawTs = typeof item[2] === 'number' && Number.isFinite(item[2]) ? item[2] : 0;
+        collected.push({ id: itemId, baseUrl: rawUrl, takenAt: rawTs });
+      }
+
+      if (collected.length > 0) {
+        const hasTimestamps = collected.some(entry => entry.takenAt > 0);
+        if (hasTimestamps) {
+          collected.sort((a, b) => b.takenAt - a.takenAt);
+        }
+        const metaTitle =
+          Array.isArray(parsed?.[3]) && typeof parsed[3][1] === 'string' && parsed[3][1].trim()
+            ? parsed[3][1].trim()
+            : rawTitle;
+        return {
+          title: metaTitle,
+          order: hasTimestamps ? 'newest' : 'album',
+          photos: collected.map((entry, idx) => ({
+            id: entry.id || `gp-${idx + 1}`,
+            baseUrl: entry.baseUrl,
+            index: idx + 1,
+            ...(entry.takenAt > 0 ? { takenAt: entry.takenAt } : {}),
+          })),
+        };
+      }
+    } catch {
+      // Fall through safely to regex extraction if Google changes ds:1 structure
+    }
+  }
+
+  // Fallback: direct regex extraction (reverse order approximates newest-first for append-only albums)
+  const rawMatches = html.match(GOOGLE_PHOTO_URL_REGEX) || [];
+  const seen = new Set<string>();
+  const uniqueUrls: string[] = [];
+  for (const url of rawMatches) {
+    if (seen.has(url)) continue;
+    seen.add(url);
+    uniqueUrls.push(url);
+  }
+
+  if (uniqueUrls.length === 0) {
+    throw new Error('No photos found in shared album');
+  }
+
+  return {
+    title: rawTitle,
+    order: 'album',
+    photos: uniqueUrls.map((baseUrl, idx) => ({
+      id: `gp-${idx + 1}`,
+      baseUrl,
+      index: idx + 1,
+    })),
+  };
+}
+
+async function fetchLiveTempleAlbumPhotos(): Promise<{ title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9000);
 
@@ -263,6 +342,8 @@ async function fetchLiveTempleAlbumPhotos(): Promise<{ title: string; photos: Te
       headers: {
         'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36',
         Accept: 'text/html,application/xhtml+xml',
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
       },
     });
 
@@ -271,28 +352,7 @@ async function fetchLiveTempleAlbumPhotos(): Promise<{ title: string; photos: Te
     }
 
     const html = await readBoundedResponseText(response, MAX_GALLERY_HTML_BYTES);
-    const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/);
-    const rawTitle = titleMatch?.[1] ? decodeXmlEntities(titleMatch[1]) : TEMPLE_ALBUM_TITLE;
-
-    const rawMatches = html.match(GOOGLE_PHOTO_URL_REGEX) || [];
-    const seen = new Set<string>();
-    const photos: TemplePhotoItem[] = [];
-
-    for (const url of rawMatches) {
-      if (seen.has(url)) continue;
-      seen.add(url);
-      photos.push({
-        id: `gp-${photos.length + 1}`,
-        baseUrl: url,
-        index: photos.length + 1,
-      });
-    }
-
-    if (photos.length === 0) {
-      throw new Error('No photos found in shared album');
-    }
-
-    return { title: rawTitle, photos };
+    return parseGooglePhotosFromHtml(html);
   } finally {
     clearTimeout(timeout);
   }
@@ -307,7 +367,7 @@ function getCoalescedLiveChannelVideos(): Promise<ChannelVideo[]> {
   return inFlightVideosPromise;
 }
 
-function getCoalescedLiveTempleAlbumPhotos(): Promise<{ title: string; photos: TemplePhotoItem[] }> {
+function getCoalescedLiveTempleAlbumPhotos(): Promise<{ title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' }> {
   if (!inFlightGalleryPromise) {
     inFlightGalleryPromise = fetchLiveTempleAlbumPhotos().finally(() => {
       inFlightGalleryPromise = null;
@@ -606,10 +666,12 @@ async function startServer() {
     const canUseCache =
       cachedGalleryPhotos !== null &&
       ((!forceRefresh && cacheAge < GALLERY_CACHE_TTL_MS) ||
-        (forceRefresh && cacheAge < REFRESH_COOLDOWN_MS));
+        (forceRefresh && cacheAge < GALLERY_REFRESH_COOLDOWN_MS));
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
 
     if (canUseCache && cachedGalleryPhotos) {
-      res.setHeader('Cache-Control', 'public, max-age=120');
       res.json({
         album: {
           title: cachedGalleryTitle,
@@ -619,6 +681,7 @@ async function startServer() {
         totalCount: cachedGalleryPhotos.length,
         fetchedAt: new Date(cachedGalleryAtMs).toISOString(),
         source: 'cache',
+        order: cachedGalleryOrder,
       });
       return;
     }
@@ -627,9 +690,9 @@ async function startServer() {
       const live = await getCoalescedLiveTempleAlbumPhotos();
       cachedGalleryPhotos = live.photos;
       cachedGalleryTitle = live.title;
+      cachedGalleryOrder = live.order;
       cachedGalleryAtMs = Date.now();
 
-      res.setHeader('Cache-Control', 'no-cache');
       res.json({
         album: {
           title: live.title,
@@ -639,13 +702,13 @@ async function startServer() {
         totalCount: live.photos.length,
         fetchedAt: new Date(cachedGalleryAtMs).toISOString(),
         source: 'live',
+        order: live.order,
       });
     } catch {
       const fallbackPhotos =
         cachedGalleryPhotos && cachedGalleryPhotos.length > 0
           ? cachedGalleryPhotos
           : SEED_TEMPLE_PHOTOS;
-      res.setHeader('Cache-Control', 'no-cache');
       res.json({
         album: {
           title: cachedGalleryTitle,
@@ -655,6 +718,7 @@ async function startServer() {
         totalCount: fallbackPhotos.length,
         fetchedAt: new Date(cachedGalleryAtMs || now).toISOString(),
         source: cachedGalleryPhotos ? 'cache' : 'fallback',
+        order: cachedGalleryOrder,
       });
     }
   });

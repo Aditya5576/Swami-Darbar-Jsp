@@ -42,9 +42,9 @@ export const GRANTH_CATALOG: readonly GranthCatalogEntry[] = [
     ownerVerification: 'pending',
     hasPendingUnresolved: false,
     omissionNoteMr:
-      'मूळ उपलब्ध स्कॅन प्रतीत प्रस्तावना (अ.क्र. १) समाविष्ट नसल्याने ती मालकांच्या मान्यतेनुसार वगळण्यात आली आहे.',
+      'या डिजिटल आवृत्तीत प्रस्तावना सध्या उपलब्ध नाही.',
     omissionNoteEn:
-      'Preface (index item 1) is unavailable in the supplied scan and is omitted with owner approval.',
+      'The preface is currently unavailable in this digital edition.',
     searchKeywords: [
       'durga saptashati',
       'saptashati',

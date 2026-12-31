@@ -269,13 +269,19 @@ test('GranthReaderView actually renders ALL 56 sections and ALL 2,201 source con
         false,
         `Section ${section.id} must not render empty <p> tags`
       );
+      // MP077 D/E: Must never expose internal AI/proofread/editorial/U-01 labels in normal reading output
+      assert.equal(
+        /AI-proofread|AI-प्रूफरीड|Owner Verification Pending|मालक पडताळणी प्रलंबित|U-01|granth-editorial-notes|संपादकीय टिपा|Editorial Notes/.test(html),
+        false,
+        `Section ${section.id} must not expose internal editorial or AI labels`
+      );
 
       for (const block of section.blocks) {
         renderedBlocks++;
         if (block.u === 'U-01') {
           assert.ok(
-            text.includes('मालक पडताळणी प्रलंबित (U-01)'),
-            'U-01 must render explicit owner-verification pending notice'
+            text.includes('मूळ ग्रंथातून वाचन करावे'),
+            'Withheld mantra must render calm printed-book notice'
           );
           continue;
         }
@@ -345,9 +351,9 @@ test('GranthReaderView actually renders ALL 56 sections and ALL 2,201 source con
           'Mantra line 3 must visibly render verbatim'
         );
         assert.equal(
-          text.includes('मालक पडताळणी प्रलंबित (U-01)'),
+          text.includes('मूळ ग्रंथातून वाचन करावे'),
           false,
-          'Resolved U-01 mantra must not show the red pending warning banner'
+          'Resolved U-01 mantra must not show the withheld printed-book notice'
         );
       }
       if (section.id === 'ds_pathatmak_navachandi_vidhi') {

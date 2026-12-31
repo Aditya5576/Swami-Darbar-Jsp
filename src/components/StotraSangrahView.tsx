@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   STOTRA_INDEX,
   STOTRA_CATEGORIES,
@@ -13,6 +13,7 @@ import { toMarathiDigits } from '../data/saramrut';
 import { useLanguage } from '../context/LanguageContext';
 import { templeSound } from '../utils/audioChime';
 import { scrollContainerInstant, scrollElementToStartInstant } from '../utils/scrollNav';
+import { useBackLayer } from '../utils/navigationStack';
 import {
   StotraReaderFontSize,
   StotraReaderPrefs,
@@ -129,11 +130,19 @@ function splitVerseMarker(verse: string): { body: string; marker: string } {
 
 let cachedCorpusModule: Record<string, StotraContent> | null = null;
 
-export const StotraSangrahView: React.FC = () => {
+interface StotraSangrahViewProps {
+  initialStotraId?: string;
+}
+
+export const StotraSangrahView: React.FC<StotraSangrahViewProps> = ({ initialStotraId }) => {
   const { language } = useLanguage();
   const [activeCategory, setActiveCategory] = useState<StotraCategoryId>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedStotraId, setSelectedStotraId] = useState<string | null>(null);
+  const [selectedStotraId, setSelectedStotraId] = useState<string | null>(() =>
+    initialStotraId && STOTRA_INDEX.some((s) => s.id === initialStotraId)
+      ? initialStotraId
+      : null
+  );
   const [corpusMap, setCorpusMap] = useState<Record<string, StotraContent> | null>(
     () => cachedCorpusModule
   );
@@ -147,6 +156,13 @@ export const StotraSangrahView: React.FC = () => {
 
   const readerTopRef = useRef<HTMLDivElement | null>(null);
   const bellTimeoutRef = useRef<number | null>(null);
+
+  const closeStotraReader = useCallback(() => {
+    setSelectedStotraId(null);
+    setShowAppearancePanel(false);
+  }, []);
+
+  useBackLayer(selectedStotraId !== null, 'stotra-reader', 'subview', closeStotraReader);
 
   useEffect(() => {
     saveStotraReaderPrefs(readerPrefs);
