@@ -1,4 +1,4 @@
-# EXPLAINME — Simple Guide to the Swami Darbar App (`v2.7.0`)
+# EXPLAINME — Simple Guide to the Swami Darbar App (`v2.7.1`)
 
 ## What This App Does
 This is the open-source spiritual web app (PWA) for **Shri Swami Samarth Seva Darbar, Jaysingpur** (`श्री स्वामी समर्थ सेवा दरबार, जयसिंगपूर`). Devotees can install it on their phone or open it in a browser in **Marathi or English**. After the first online visit prepares the offline cache, core bundled pages, texts, and official 2026/2027 calendar data work **without internet**. Live YouTube videos, temple photo gallery updates, Google Fonts, and on-demand OCR language files still require internet when not yet cached.

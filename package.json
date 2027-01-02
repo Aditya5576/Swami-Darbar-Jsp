@@ -2,7 +2,7 @@
   "name": "swami-samarth-seva-darbar-jaysingpur",
   "description": "Offline-first devotional PWA for Shree Swami Samarth Seva Darbar, Jaysingpur featuring Marathi/English Panchang calendar, Rahu Kaal, complete 21-Adhyay Charitra Saramrut, 108 Japa Mala, Tarak Mantra, Swaamirajmaaulii bhajans, 2G/3G Data-Saver, and on-device Offline Audio Vault.",
   "private": true,
-  "version": "2.7.0",
+  "version": "2.7.1",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -12,7 +12,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts src/utils/granthAndSearch.test.ts src/utils/mp088Checks.test.ts src/utils/mp089Checks.test.ts",
+    "test": "tsx --test src/utils/calendarLogic.test.ts src/utils/appFeatures.test.ts src/utils/granthAndSearch.test.ts src/utils/mp088Checks.test.ts src/utils/mp089Checks.test.ts src/utils/sec03Security.test.ts src/utils/mp092Checks.test.ts",
     "clean": "node --input-type=module -e \"import fs from 'node:fs'; for (const target of ['dist', 'server.js']) fs.rmSync(target, { recursive: true, force: true });\"",
     "lint": "tsc --noEmit"
   },
@@ -22,7 +22,6 @@
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/mar": "^1.0.0",
     "@vitejs/plugin-react": "^6.1.1",
-    "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
@@ -36,8 +35,6 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
     "sharp": "^0.35.5",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",

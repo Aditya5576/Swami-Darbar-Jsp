@@ -95,7 +95,7 @@ describe('MP089 Shri Mata Annapurna Yojana Reminder', () => {
     assert.equal(buttonCount, 2, 'Modal must contain strictly 2 buttons: Close (X) and Contribute Now');
   });
 
-  it('removes temporary dev preview completely, ensures scannable QR + non-overlapping footer, and matches final v2.7.0 What\'s New scope', () => {
+  it('removes temporary dev preview completely, ensures scannable QR + non-overlapping footer, and matches current v2.7.1 What\'s New scope', () => {
     const modalSrc = read('src/components/MonthlySevaReminderModal.tsx');
     const appSrc = read('src/App.tsx');
     const utilSrc = read('src/utils/monthlySevaReminder.ts');
@@ -121,12 +121,12 @@ describe('MP089 Shri Mata Annapurna Yojana Reminder', () => {
     assert.ok(!utilSrc.includes('localStorage'));
     assert.ok(!modalSrc.includes('localStorage'));
 
-    // Final releaseNotes.ts checks
-    assert.ok(releaseSrc.includes("version: '2.7.0'"));
-    assert.ok(releaseSrc.includes("releaseId: '2026-12-30-v2-7-0-release'"));
-    assert.ok(releaseSrc.includes('Official 2027 Darbar Calendar'));
-    assert.ok(releaseSrc.includes('Shri Mata Annapurna Yojana'));
-    assert.ok(releaseSrc.includes('Kendra Services & Gallery'));
+    // Current releaseNotes.ts checks (v2.7.1)
+    assert.ok(releaseSrc.includes("version: '2.7.1'"));
+    assert.ok(releaseSrc.includes("releaseId: '2027-01-02-v2-7-1-release'"));
+    assert.ok(releaseSrc.includes('Improved UPI Screenshot Recognition'));
+    assert.ok(releaseSrc.includes('Paytm Beneficiary & Wrapped UPI Fix'));
+    assert.ok(releaseSrc.includes('Provisional Donation Safeguards'));
     assert.ok(!/direct UPI|MP090|Panchang engine|date panchang/i.test(releaseSrc));
   });
 });

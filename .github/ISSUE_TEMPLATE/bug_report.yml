@@ -13,8 +13,8 @@ body:
     id: app-version
     attributes:
       label: App Version
-      description: Version shown in the app header/What's New popup (for example, v2.7.0).
-      placeholder: v2.7.0
+      description: Version shown in the app header/What's New popup (for example, v2.7.1).
+      placeholder: v2.7.1
     validations:
       required: true
 

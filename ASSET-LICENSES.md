@@ -1,7 +1,7 @@
 # Asset & Content Licensing Notice (`ASSET-LICENSES.md`)
 
-**Application:** Shri Swami Samarth Seva Darbar, Jaysingpur (`v2.7.0`)
-**Last Updated:** 2026-12-31 (Milestone OS-01.02)
+**Application:** Shri Swami Samarth Seva Darbar, Jaysingpur (`v2.7.1`)
+**Last Updated:** 2027-01-02 (Milestone MP093; OCR compliance verified under OS-01.02)
 
 > **Important Legal Notice:** This file documents repository licensing boundaries for transparency and safe reuse. It is not formal legal advice. Statements marked **"Owner-confirmed"** reflect confirmation provided by the project owner (including verbal/informal permissions where noted) and have **not** been independently verified through written legal instruments or copyright filings.
 
@@ -62,7 +62,7 @@ Both notice files reside under `public/ocr/`, which is already ignored by Workbo
 - **Remaining minor discrepancy flagged:** Installed npm wrappers `@tesseract.js-data/eng@1.0.0` and `@tesseract.js-data/mar@1.0.0` declare `"license": "MIT"` in `package.json` without bundling their own standalone `LICENSE` or `NOTICE` text file; no fabricated wrapper license text was created. No separate `NOTICE` file was present in any of the four installed OCR npm packages.
 
 ### B. Direct npm Dependencies (from installed `node_modules/*/package.json`)
-License identifiers observed directly in installed package metadata at `v2.7.0`:
+License identifiers observed directly in installed package metadata at `v2.7.0` (historical pre-`SEC-03` snapshot; `dotenv`, `autoprefixer`, and `esbuild` were subsequently removed from `package.json`):
 
 | License | Packages |
 | --- | --- |

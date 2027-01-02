@@ -1,6 +1,6 @@
 # Contributing Guide
 
-Thank you for your interest in improving the **Shri Swami Samarth Seva Darbar, Jaysingpur** offline devotional PWA (`v2.7.0`). Contributions that improve accessibility, offline reliability, bilingual Marathi/English usability, documentation, or bug fixes are welcome.
+Thank you for your interest in improving the **Shri Swami Samarth Seva Darbar, Jaysingpur** offline devotional PWA (`v2.7.1`). Contributions that improve accessibility, offline reliability, bilingual Marathi/English usability, documentation, or bug fixes are welcome.
 
 By participating in this repository, you agree to abide by [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md). For security issues, please follow [`SECURITY.md`](./SECURITY.md) instead of opening a public issue. See [`CHANGELOG.md`](./CHANGELOG.md) for release history.
 
@@ -19,8 +19,7 @@ Only `bun.lock` is committed (no `package-lock.json`).
 # Recommended reproducible install (uses committed bun.lock)
 bun install --frozen-lockfile
 
-# Fallback using npm (avoids observed peer-dependency conflict:
-# vite@8.4.5 optional peer esbuild@^0.27.0||^0.28.0 vs package.json esbuild@^0.25.0)
+# Fallback using npm (stale esbuild@^0.25.0 peer conflict was removed in v2.7.1)
 npm install --legacy-peer-deps
 
 # Start development server on port 3000

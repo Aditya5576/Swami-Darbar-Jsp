@@ -35,10 +35,146 @@ const MAX_RSS_RESPONSE_BYTES = 1 * 1024 * 1024; // 1 MB upstream YouTube XML cap
 const MAX_GALLERY_HTML_BYTES = 5 * 1024 * 1024; // 5 MB upstream Google Photos HTML cap
 const ALLOWED_DOWNLOAD_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_CONCURRENT_PHOTO_DOWNLOADS = 10;
-const MAX_DOWNLOADS_PER_IP_PER_MIN = 30;
+export const MAX_DOWNLOADS_PER_IP_PER_MIN = 30;
+export const MAX_RATE_LIMIT_ENTRIES = 500;
+export const MAX_OVERFLOW_DOWNLOADS_PER_MIN = 30;
 const DOWNLOAD_RATE_WINDOW_MS = 60 * 1000;
+const OVERFLOW_RATE_LIMIT_KEY = '__overflow__';
 let activePhotoDownloads = 0;
-const downloadRateByIp = new Map<string, { count: number; resetAt: number }>();
+
+export function normalizeClientIp(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'unknown';
+  return trimmed.toLowerCase().startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
+
+/**
+ * Only enables Express proxy trust when an operator explicitly configures a verified hop count (1..5).
+ * Defaults to `false` so spoofed X-Forwarded-For headers are ignored when hosting topology is unverified.
+ */
+export function resolveTrustProxySetting(envValue = process.env.TRUST_PROXY_HOPS): false | number {
+  if (typeof envValue !== 'string' || !/^[1-5]$/.test(envValue.trim())) {
+    return false;
+  }
+  return Number(envValue.trim());
+}
+
+export function resolveClientRateLimitKey(
+  req: { ip?: string; socket?: { remoteAddress?: string | undefined } },
+  trustProxySetting: false | number
+): string {
+  if (trustProxySetting !== false && typeof req.ip === 'string' && req.ip.trim()) {
+    return normalizeClientIp(req.ip);
+  }
+  const socketIp = typeof req.socket?.remoteAddress === 'string' ? req.socket.remoteAddress : '';
+  return normalizeClientIp(socketIp);
+}
+
+export interface DownloadRateLimiterOptions {
+  maxPerWindow?: number;
+  windowMs?: number;
+  maxEntries?: number;
+  maxOverflowPerWindow?: number;
+}
+
+export interface DownloadRateCheckResult {
+  allowed: boolean;
+  overflow: boolean;
+}
+
+export function createDownloadRateLimiter(options: DownloadRateLimiterOptions = {}) {
+  const maxPerWindow = options.maxPerWindow ?? MAX_DOWNLOADS_PER_IP_PER_MIN;
+  const windowMs = options.windowMs ?? DOWNLOAD_RATE_WINDOW_MS;
+  const maxEntries = options.maxEntries ?? MAX_RATE_LIMIT_ENTRIES;
+  const maxOverflowPerWindow = options.maxOverflowPerWindow ?? MAX_OVERFLOW_DOWNLOADS_PER_MIN;
+
+  const entries = new Map<string, { count: number; resetAt: number }>();
+  let overflowBucket: { count: number; resetAt: number } | null = null;
+
+  function sweepExpired(now: number) {
+    for (const [key, val] of entries.entries()) {
+      if (now >= val.resetAt) entries.delete(key);
+    }
+    if (overflowBucket && now >= overflowBucket.resetAt) {
+      overflowBucket = null;
+    }
+  }
+
+  return {
+    check(rawKey: string, now: number): DownloadRateCheckResult {
+      const key = normalizeClientIp(rawKey);
+      const existing = entries.get(key);
+      if (existing && now < existing.resetAt) {
+        if (existing.count >= maxPerWindow) {
+          return { allowed: false, overflow: false };
+        }
+        existing.count += 1;
+        return { allowed: true, overflow: false };
+      }
+
+      if (existing) {
+        entries.delete(key);
+      }
+
+      if (entries.size >= maxEntries) {
+        sweepExpired(now);
+      }
+
+      // Never evict active counting clients to prevent limit-reset bypass under IP floods.
+      // Route unseen excess keys into a single strictly bounded overflow bucket.
+      if (entries.size >= maxEntries) {
+        if (!overflowBucket || now >= overflowBucket.resetAt) {
+          overflowBucket = { count: 1, resetAt: now + windowMs };
+          return { allowed: maxOverflowPerWindow >= 1, overflow: true };
+        }
+        if (overflowBucket.count >= maxOverflowPerWindow) {
+          return { allowed: false, overflow: true };
+        }
+        overflowBucket.count += 1;
+        return { allowed: true, overflow: true };
+      }
+
+      entries.set(key, { count: 1, resetAt: now + windowMs });
+      return { allowed: true, overflow: false };
+    },
+    size(): number {
+      return entries.size;
+    },
+    clear(): void {
+      entries.clear();
+      overflowBucket = null;
+    },
+    overflowKey: OVERFLOW_RATE_LIMIT_KEY,
+  };
+}
+
+const downloadRateLimiter = createDownloadRateLimiter();
+
+export function buildSecurityHeaders(): Record<string, string> {
+  const reportOnlyDirectives = [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "worker-src 'self' blob:",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https://lh3.googleusercontent.com https://i.ytimg.com",
+    "media-src 'self' data: blob:",
+    "connect-src 'self' blob: data: https://fonts.googleapis.com https://fonts.gstatic.com https://lh3.googleusercontent.com https://i.ytimg.com",
+    "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
+    "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://ai.studio https://*.ai.studio",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ');
+
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+    'Content-Security-Policy': "base-uri 'self'; object-src 'none'",
+    'Content-Security-Policy-Report-Only': reportOnlyDirectives,
+  };
+}
 
 async function readBoundedResponseText(response: globalThis.Response, maxBytes: number): Promise<string> {
   const rawLen = response.headers.get('content-length');
@@ -74,22 +210,6 @@ async function readBoundedResponseText(response: globalThis.Response, maxBytes: 
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function checkDownloadRateLimit(ip: string, now: number): boolean {
-  if (downloadRateByIp.size > 500) {
-    for (const [k, v] of downloadRateByIp.entries()) {
-      if (now >= v.resetAt) downloadRateByIp.delete(k);
-    }
-  }
-  const entry = downloadRateByIp.get(ip);
-  if (!entry || now >= entry.resetAt) {
-    downloadRateByIp.set(ip, { count: 1, resetAt: now + DOWNLOAD_RATE_WINDOW_MS });
-    return true;
-  }
-  if (entry.count >= MAX_DOWNLOADS_PER_IP_PER_MIN) return false;
-  entry.count += 1;
-  return true;
-}
-
 interface TemplePhotoItem {
   id: string;
   baseUrl: string;
@@ -111,10 +231,16 @@ const SEED_TEMPLE_PHOTOS: TemplePhotoItem[] = [
 }));
 
 let cachedGalleryPhotos: TemplePhotoItem[] | null = null;
+let cachedGalleryEmptyConfirmed = false;
 let cachedGalleryTitle = TEMPLE_ALBUM_TITLE;
 let cachedGalleryOrder: 'newest' | 'album' = 'album';
 let cachedGalleryAtMs = 0;
-let inFlightGalleryPromise: Promise<{ title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' }> | null = null;
+let inFlightGalleryPromise: Promise<{
+  title: string;
+  photos: TemplePhotoItem[];
+  order: 'newest' | 'album';
+  emptyConfirmed: boolean;
+}> | null = null;
 
 interface ChannelVideo {
   videoId: string;
@@ -255,7 +381,12 @@ async function fetchLiveChannelVideos(): Promise<ChannelVideo[]> {
   }
 }
 
-function parseGooglePhotosFromHtml(html: string): { title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' } {
+export function parseGooglePhotosFromHtml(html: string): {
+  title: string;
+  photos: TemplePhotoItem[];
+  order: 'newest' | 'album';
+  emptyConfirmed: boolean;
+} {
   const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/);
   const rawTitle = titleMatch?.[1] ? decodeXmlEntities(titleMatch[1]) : TEMPLE_ALBUM_TITLE;
 
@@ -265,41 +396,53 @@ function parseGooglePhotosFromHtml(html: string): { title: string; photos: Templ
   if (ds1Match?.[1]) {
     try {
       const parsed = JSON.parse(ds1Match[1]) as unknown[];
-      const items = Array.isArray(parsed?.[1]) ? parsed[1] : [];
+      const items = Array.isArray(parsed?.[1]) ? parsed[1] : null;
+      const metaTitle =
+        Array.isArray(parsed?.[3]) && typeof parsed[3][1] === 'string' && parsed[3][1].trim()
+          ? parsed[3][1].trim()
+          : rawTitle;
       const seen = new Set<string>();
       const collected: Array<{ id: string; baseUrl: string; takenAt: number }> = [];
 
-      for (const item of items) {
-        if (!Array.isArray(item)) continue;
-        const itemId = typeof item[0] === 'string' && /^[A-Za-z0-9_-]{8,}$/.test(item[0]) ? item[0] : '';
-        const mediaArr = Array.isArray(item[1]) ? item[1] : null;
-        const rawUrl = mediaArr && typeof mediaArr[0] === 'string' ? mediaArr[0].trim() : '';
-        if (!/^https:\/\/lh3\.googleusercontent\.com\/pw\/[A-Za-z0-9_-]{20,}$/.test(rawUrl)) continue;
-        if (seen.has(rawUrl)) continue;
-        seen.add(rawUrl);
-        const rawTs = typeof item[2] === 'number' && Number.isFinite(item[2]) ? item[2] : 0;
-        collected.push({ id: itemId, baseUrl: rawUrl, takenAt: rawTs });
-      }
-
-      if (collected.length > 0) {
-        const hasTimestamps = collected.some(entry => entry.takenAt > 0);
-        if (hasTimestamps) {
-          collected.sort((a, b) => b.takenAt - a.takenAt);
+      if (items) {
+        for (const item of items) {
+          if (!Array.isArray(item)) continue;
+          const itemId = typeof item[0] === 'string' && /^[A-Za-z0-9_-]{8,}$/.test(item[0]) ? item[0] : '';
+          const mediaArr = Array.isArray(item[1]) ? item[1] : null;
+          const rawUrl = mediaArr && typeof mediaArr[0] === 'string' ? mediaArr[0].trim() : '';
+          if (!/^https:\/\/lh3\.googleusercontent\.com\/pw\/[A-Za-z0-9_-]{20,}$/.test(rawUrl)) continue;
+          if (seen.has(rawUrl)) continue;
+          seen.add(rawUrl);
+          const rawTs = typeof item[2] === 'number' && Number.isFinite(item[2]) ? item[2] : 0;
+          collected.push({ id: itemId, baseUrl: rawUrl, takenAt: rawTs });
         }
-        const metaTitle =
-          Array.isArray(parsed?.[3]) && typeof parsed[3][1] === 'string' && parsed[3][1].trim()
-            ? parsed[3][1].trim()
-            : rawTitle;
-        return {
-          title: metaTitle,
-          order: hasTimestamps ? 'newest' : 'album',
-          photos: collected.map((entry, idx) => ({
-            id: entry.id || `gp-${idx + 1}`,
-            baseUrl: entry.baseUrl,
-            index: idx + 1,
-            ...(entry.takenAt > 0 ? { takenAt: entry.takenAt } : {}),
-          })),
-        };
+
+        if (collected.length > 0) {
+          const hasTimestamps = collected.some(entry => entry.takenAt > 0);
+          if (hasTimestamps) {
+            collected.sort((a, b) => b.takenAt - a.takenAt);
+          }
+          return {
+            title: metaTitle,
+            order: hasTimestamps ? 'newest' : 'album',
+            emptyConfirmed: false,
+            photos: collected.map((entry, idx) => ({
+              id: entry.id || `gp-${idx + 1}`,
+              baseUrl: entry.baseUrl,
+              index: idx + 1,
+              ...(entry.takenAt > 0 ? { takenAt: entry.takenAt } : {}),
+            })),
+          };
+        }
+
+        if (items.length === 0) {
+          return {
+            title: metaTitle,
+            order: 'album',
+            emptyConfirmed: true,
+            photos: [],
+          };
+        }
       }
     } catch {
       // Fall through safely to regex extraction if Google changes ds:1 structure
@@ -323,6 +466,7 @@ function parseGooglePhotosFromHtml(html: string): { title: string; photos: Templ
   return {
     title: rawTitle,
     order: 'album',
+    emptyConfirmed: false,
     photos: uniqueUrls.map((baseUrl, idx) => ({
       id: `gp-${idx + 1}`,
       baseUrl,
@@ -331,7 +475,12 @@ function parseGooglePhotosFromHtml(html: string): { title: string; photos: Templ
   };
 }
 
-async function fetchLiveTempleAlbumPhotos(): Promise<{ title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' }> {
+async function fetchLiveTempleAlbumPhotos(): Promise<{
+  title: string;
+  photos: TemplePhotoItem[];
+  order: 'newest' | 'album';
+  emptyConfirmed: boolean;
+}> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9000);
 
@@ -367,7 +516,12 @@ function getCoalescedLiveChannelVideos(): Promise<ChannelVideo[]> {
   return inFlightVideosPromise;
 }
 
-function getCoalescedLiveTempleAlbumPhotos(): Promise<{ title: string; photos: TemplePhotoItem[]; order: 'newest' | 'album' }> {
+function getCoalescedLiveTempleAlbumPhotos(): Promise<{
+  title: string;
+  photos: TemplePhotoItem[];
+  order: 'newest' | 'album';
+  emptyConfirmed: boolean;
+}> {
   if (!inFlightGalleryPromise) {
     inFlightGalleryPromise = fetchLiveTempleAlbumPhotos().finally(() => {
       inFlightGalleryPromise = null;
@@ -591,12 +745,14 @@ export async function streamBoundedImageDownload(
 
 async function startServer() {
   const app = express();
+  const trustProxySetting = resolveTrustProxySetting();
+  app.set('trust proxy', trustProxySetting);
   app.disable('x-powered-by');
+  const securityHeaders = buildSecurityHeaders();
   app.use((_req: Request, res: Response, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-    res.setHeader('Content-Security-Policy', "base-uri 'self'; object-src 'none'");
+    for (const [headerName, headerValue] of Object.entries(securityHeaders)) {
+      res.setHeader(headerName, headerValue);
+    }
     next();
   });
 
@@ -682,6 +838,7 @@ async function startServer() {
         fetchedAt: new Date(cachedGalleryAtMs).toISOString(),
         source: 'cache',
         order: cachedGalleryOrder,
+        ...(cachedGalleryEmptyConfirmed && cachedGalleryPhotos.length === 0 ? { emptyConfirmed: true } : {}),
       });
       return;
     }
@@ -689,6 +846,7 @@ async function startServer() {
     try {
       const live = await getCoalescedLiveTempleAlbumPhotos();
       cachedGalleryPhotos = live.photos;
+      cachedGalleryEmptyConfirmed = live.emptyConfirmed;
       cachedGalleryTitle = live.title;
       cachedGalleryOrder = live.order;
       cachedGalleryAtMs = Date.now();
@@ -703,12 +861,15 @@ async function startServer() {
         fetchedAt: new Date(cachedGalleryAtMs).toISOString(),
         source: 'live',
         order: live.order,
+        ...(live.emptyConfirmed ? { emptyConfirmed: true } : {}),
       });
     } catch {
-      const fallbackPhotos =
-        cachedGalleryPhotos && cachedGalleryPhotos.length > 0
-          ? cachedGalleryPhotos
-          : SEED_TEMPLE_PHOTOS;
+      const hasCachedLiveEmpty = cachedGalleryPhotos !== null && cachedGalleryEmptyConfirmed && cachedGalleryPhotos.length === 0;
+      const fallbackPhotos = hasCachedLiveEmpty
+        ? []
+        : cachedGalleryPhotos && cachedGalleryPhotos.length > 0
+        ? cachedGalleryPhotos
+        : SEED_TEMPLE_PHOTOS;
       res.json({
         album: {
           title: cachedGalleryTitle,
@@ -717,8 +878,9 @@ async function startServer() {
         photos: fallbackPhotos,
         totalCount: fallbackPhotos.length,
         fetchedAt: new Date(cachedGalleryAtMs || now).toISOString(),
-        source: cachedGalleryPhotos ? 'cache' : 'fallback',
+        source: cachedGalleryPhotos !== null ? 'cache' : 'fallback',
         order: cachedGalleryOrder,
+        ...(hasCachedLiveEmpty ? { emptyConfirmed: true } : {}),
       });
     }
   });
@@ -732,11 +894,13 @@ async function startServer() {
     }
 
     let pool = cachedGalleryPhotos;
-    if (!pool || pool.length === 0) {
+    if (pool === null || (pool.length === 0 && !cachedGalleryEmptyConfirmed)) {
       try {
         const live = await getCoalescedLiveTempleAlbumPhotos();
         cachedGalleryPhotos = live.photos;
+        cachedGalleryEmptyConfirmed = live.emptyConfirmed;
         cachedGalleryTitle = live.title;
+        cachedGalleryOrder = live.order;
         cachedGalleryAtMs = Date.now();
         pool = live.photos;
       } catch {
@@ -750,8 +914,9 @@ async function startServer() {
       return;
     }
 
-    const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
-    if (!checkDownloadRateLimit(clientIp, Date.now())) {
+    const clientIp = resolveClientRateLimitKey(req, trustProxySetting);
+    const rateResult = downloadRateLimiter.check(clientIp, Date.now());
+    if (!rateResult.allowed) {
       res.status(429).json({ error: 'Too many photo download requests. Please retry shortly.' });
       return;
     }

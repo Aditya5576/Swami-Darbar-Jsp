@@ -53,7 +53,7 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
   - `saramrut.ts` + `saramrutData.json` (bundled 21 Adhyays), `granth/*` (Durga & Malhari Saptashati)
   - `stotraIndex.ts` (`25` metadata records) & `stotraCorpus.ts` -> `stotras/{shortStotras, ramRakshaAndVenkateshMarathi, vishnuSahasranam, additionalStotras, darbarStotras}`
   - `darbarMantraVibhagData.ts` (`49` flat sequential mantras), `darbarAartiData.ts`, `darbarCharanSevaData.ts`, `kendraData.ts`, `kendraSocialServicesData.ts` (`4` social services)
-  - `youtubeChannel.ts`, `templeGallery.ts` (newest-first sync), `releaseNotes.ts` (`v2.7.0`, `releaseId: '2026-12-30-v2-7-0-release'`)
+  - `youtubeChannel.ts`, `templeGallery.ts` (newest-first sync), `releaseNotes.ts` (`v2.7.1`, `releaseId: '2027-01-02-v2-7-1-release'`)
 
 ## 3. External Runtime & Package Dependencies
 - **Server-Side Proxied (`server.ts`):**
@@ -64,5 +64,5 @@ src/main.tsx [SD-ERR-001 AppErrorBoundary]
   - `https://www.youtube-nocookie.com/embed/...` & `https://i.ytimg.com/vi/...` (Swami Videos & Tarak Mantra)
   - `https://fonts.googleapis.com` / `fonts.gstatic.com` (`Baloo 2`, `Poppins`)
   - External outbound links: Instagram (`@shree_swami_samarth_darbar_jsp` & Abhyasika), Google Meet, Google Maps.
-- **Package & Lockfile Status (`OS-04`):** `motion` was removed (`M01.03`); `astronomy-engine` was removed with deferred Panchang separation (`MP085`). `@google/genai` (`^2.4.0`), `.env.example`, and `metadata.json` remain declared-only (`0` imports). Only `bun.lock` is committed (`bun install --frozen-lockfile` recommended; `npm install --legacy-peer-deps` workaround for `vite@8.4.5` optional peer `esbuild@^0.27.0||^0.28.0` vs `package.json` `esbuild@^0.25.0`).
+- **Package & Lockfile Status (`SEC-03` / `MP093`):** `motion` was removed (`M01.03`); `astronomy-engine` was removed with deferred Panchang separation (`MP085`); unused `dotenv`, `autoprefixer`, and stale `esbuild@^0.25.0` were removed (`SEC-03`). `@google/genai` (`^2.4.0`), `.env.example`, and `metadata.json` remain declared-only (`0` imports). Only `bun.lock` is committed (`bun install --frozen-lockfile` recommended).
 - **Public Asset & Governance Hygiene:** `public/assets/aistudio/` contains only active referenced assets (`img_2912_1024_edcd846d.jpg`, `0ae4c015-d190-48c0-b908-9b58a632301e_ea41d40b.jpg`, and official `Darbar_QR_136cc54d.png`); `public/assets/donation/` contains `swami-original-{portrait,watermark}.jpg`; `public/ocr/` contains `6` unmodified OCR binaries + `LICENSE-APACHE-2.0.txt` + `THIRD_PARTY_NOTICES.md`. Note: `.aistudio/` is absent in the current rehydrated container.

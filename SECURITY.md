@@ -22,7 +22,7 @@ Only the latest published release line receives security attention:
    If enabled in the repository's GitHub **Security** settings, you may alternatively use **Security → Report a vulnerability** to submit a private advisory. *(Note: whether GitHub Private Vulnerability Reporting is enabled cannot be confirmed from the local source repository alone; use the email above if the option is unavailable.)*
 
 ### What to Include in a Private Report
-- Affected version (`v2.7.0` or commit/branch) and component/path.
+- Affected version (`v2.7.1` or commit/branch) and component/path.
 - Clear description of the vulnerability and potential impact.
 - Minimal reproduction steps (using **synthetic/redacted** data only).
 - Any suggested fix or mitigation if known.

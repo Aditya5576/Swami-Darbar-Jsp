@@ -1,23 +1,23 @@
 # Shri Swami Samarth Seva Darbar, Jaysingpur — Offline Devotional PWA
 
-**Source Version:** `v2.7.0` (`releaseId: 2026-12-30-v2-7-0-release`)  
-**Release Status:** Source release candidate aligned for open-source publication — live deployed production parity and physical-device QA remain pending independent verification.  
+**Source Version:** `v2.7.1` (`releaseId: 2027-01-02-v2-7-1-release`)  
+**Release Status:** Maintenance & security source release candidate (`SEC-03` + `MP092`) — live deployed production parity and physical-device QA remain pending independent verification.  
 **Live Application:** [https://swami-darbar-jsp.ai.studio](https://swami-darbar-jsp.ai.studio)
 
 An offline-first, bilingual (Marathi & English) Progressive Web App built for **Shri Swami Samarth Seva Darbar, Jaysingpur (Kolhapur, Maharashtra)**. It provides reliable daily access to the Darbar calendar, devotional texts, Japa Mala, Darbar services, and on-device donation tools — designed to remain usable with no internet connection or on slow mobile networks.
 
 ---
 
-## Features in `v2.7.0`
+## Features in `v2.7.1`
 
 - **Bilingual Marathi & English PWA** — Installable mobile-first web app defaulting to Marathi (`lang="mr"`) with instant Marathi/English switching and accessible typography.
 - **Official 2026 & 2027 Calendar & Festivals** — Curated official Darbar 2026 and 2027 calendars (festivals, Ekadashi, paired Bhagwat Ekadashi, eclipse notes, Datta Jayanti 2026 9-day Saptah schedule, and six Muhurat categories for 2027), plus clearly labeled astronomical estimates for 2028 (`SUPPORTED_YEARS = [2026, 2027, 2028]`). Features unwrapped festival titles, Parayan indicators, category filters (`aria-pressed`), and localized Rahu Kaal, Sunrise/Sunset, and Nakshatra display.
 - **Granth Sangrah & Devotional Readers** — Full offline access to *Shri Durga Saptashati*, *Shri Malhari Saptashati*, *Shri Swami Charitra Saramrut* (21 Adhyays), Stotra Sangrah (25 texts), Darbar Mantra Vibhag (49 Mantras), Aarti, and Charan Seva. Includes theme/font controls with outside-tap/Escape dismissal, persistent sticky Back navigation, and fast bilingual Marathi/English search.
 - **108-Bead Japa Mala & Nitya Seva** — Interactive oval Rudraksha Japa Mala counter with resilient local progress saving and write-ahead recovery journal, haptic feedback toggle, Tarak Mantra, and live *Swaamirajmaaulii* (`@kumudinidabade`) YouTube channel feed with offline tap-to-load handling.
 - **Offline Access & Personal Backup** — Workbox service worker precaching (OCR models excluded from initial precache to keep installation light), IndexedDB **Offline Audio Vault**, 2G/3G Data-Saver mode, and JSON personal backup/restore (`<= 5 MiB`, mandatory pre-restore recovery download + confirmation gate) for notes, Japa, Saramrut, and Granth progress.
-- **Kendra Services & Darbar Gallery** — Dedicated pages for Donation Seva, Krupasindhu Abhyasika, Goseva, Arogya Mandir, Annachhatra & Bhakt Niwas, Hospital Patient Food Seva, Jaysingpur Darbar info (address, Aarti timings, contacts, Maps, online Seva link), and a Google Photos temple gallery sorted newest-first with `no-store` refresh.
+- **Kendra Services & Darbar Gallery** — Dedicated pages for Donation Seva, Krupasindhu Abhyasika, Goseva, Arogya Mandir, Annachhatra & Bhakt Niwas, Hospital Patient Food Seva, Jaysingpur Darbar info (address, Aarti timings, contacts, Maps, online Seva link), and a Google Photos temple gallery sorted newest-first with expiring cache retention, automatic cleanup of removed photos, and clean empty-album handling.
 - **Shri Mata Annapurna Yojana Reminder** — Compact monthly contribution reminder detailing the six ₹15 Sevas (₹90 combined), voluntary individual participation, official 10th-of-month requested deadline, official Darbar QR preview, and IST reminder schedule (29th / 28th in non-leap February, 1st, and 2nd).
-- **On-Device Donation OCR & Provisional PDF Acknowledgement** — Client-side screenshot reading via bundled Tesseract.js (English/Marathi) and on-device **provisional (payment unverified)** PDF acknowledgement generation (`SwamiDarbar-DDMMYY-NNNN`) via `jsPDF` using the official Darbar donation QR.
+- **On-Device Donation OCR & Provisional PDF Acknowledgement** — Client-side screenshot reading via bundled Tesseract.js (English/Marathi) supporting multiline recipient names, wrapped UPI IDs, UPI Lite, and EN/MR/HI labels (including Paytm Trust name & wrapped official UPI ID matching), plus on-device **provisional (payment unverified)** PDF acknowledgement generation (`SwamiDarbar-DDMMYY-NNNN`) via `jsPDF` using the official Darbar donation QR.
 
 > **Screenshots:** Genuine application UI screenshots are not currently included in this repository.
 
@@ -88,7 +88,7 @@ bun install --frozen-lockfile
 npm install --legacy-peer-deps
 ```
 
-> **Observed `npm` Peer-Dependency Conflict:** `vite@8.4.5` declares an optional peer dependency `esbuild: "^0.27.0 || ^0.28.0"`, while `package.json` `devDependencies` pins `esbuild: "^0.25.0"`. Previously observed `npm install` runs can fail peer resolution without `--legacy-peer-deps`. Use `bun install --frozen-lockfile` for clean, reproducible installation.
+> **Dependency Install Note:** In `v2.7.1`, the stale `esbuild@^0.25.0` devDependency that previously triggered a `vite@8` optional peer-dependency warning was removed. `bun install --frozen-lockfile` remains the recommended reproducible install matching `bun.lock`.
 
 ### Environment Variables (Optional)
 Copy `.env.example` if configuring environment overrides:
@@ -100,7 +100,7 @@ Copy `.env.example` if configuring environment overrides:
 ```bash
 npm run dev       # Start Express + Vite dev server on port 3000 (tsx server.ts --dev)
 npm run lint      # Type-check with TypeScript (tsc --noEmit)
-npm run test      # Run node:test suite via tsx (5 test files)
+npm run test      # Run node:test suite via tsx (7 test files)
 npm run build     # Build production bundle & service worker into dist/ (vite build)
 npm start         # Run production server (node server.ts)
 npm run clean     # Remove dist/ and server.js
@@ -108,9 +108,9 @@ npm run clean     # Remove dist/ and server.js
 
 ### Known Installation & Environment Limitations
 - `npm start` executes `node server.ts` directly and requires Node.js `>= 22.18.0`.
-- `exactUpiPayeeName` remains `null` pending confirmation of the bank-returned UPI display string; screenshots with unrecognized beneficiary names show an unverified warning on screen and in the provisional PDF acknowledgement.
+- `exactUpiPayeeName` remains `null` pending confirmation of the bank-returned UPI display string; screenshots matching the owner-provided Darbar Trust alias or exact normalized official UPI ID pass provisional matching, while missing/conflicting/mismatched details show distinct warnings on screen and in the provisional PDF acknowledgement.
 - `ABHYASIKA_INFO.posterAvailable` is `false` until the standalone Krupasindhu Abhyasika poster image is supplied.
-- Live deployed production parity with this source version (`v2.7.0`) and physical iOS/Android runtime QA have not been independently verified from the build container.
+- Live deployed production parity with this source version (`v2.7.1`) and physical iOS/Android runtime QA have not been independently verified from the build container.
 
 ---
 
@@ -128,7 +128,7 @@ npm run clean     # Remove dist/ and server.js
 - **[`CONTRIBUTING.md`](./CONTRIBUTING.md)** — Setup, verification commands, UTF-8 rules, protected assets, and owner approval boundaries.
 - **[`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md)** — Contributor Covenant v2.1 community standards and enforcement contact.
 - **[`SECURITY.md`](./SECURITY.md)** — Private vulnerability reporting, sensitive-data protection, and scope.
-- **[`CHANGELOG.md`](./CHANGELOG.md)** — Concise release history (`v2.7.0` and earlier milestones), linking detailed records in [`docs/CHANGE_LOG.md`](./docs/CHANGE_LOG.md).
+- **[`CHANGELOG.md`](./CHANGELOG.md)** — Concise release history (`v2.7.1` and earlier milestones), linking detailed records in [`docs/CHANGE_LOG.md`](./docs/CHANGE_LOG.md).
 - **[`.github/ISSUE_TEMPLATE/`](./.github/ISSUE_TEMPLATE/)** & **[`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md)** — Structured bug/feature forms and PR checklist.
 
 ---

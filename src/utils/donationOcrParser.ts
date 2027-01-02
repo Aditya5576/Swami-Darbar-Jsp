@@ -83,6 +83,18 @@ export function normalizeDigits(input: string): string {
 
 export type EssentialOcrField = 'amount' | 'upiRef' | 'paymentDate' | 'paymentTime';
 
+export interface BeneficiaryEvidence {
+  recipientUpiIds: string[];
+  payerUpiIds: string[];
+  hasRecipientSection: boolean;
+  /** True when OCR saw an incomplete/truncated UPI ID fragment in the recipient section. */
+  hasPartialRecipientUpi?: boolean;
+  /** True when multiple distinct recipient UPI IDs were detected in the same pass or across passes. */
+  conflictingRecipientUpiIds?: boolean;
+  /** Detected note/message text kept strictly separate from recipient matching. */
+  noteText?: string | null;
+}
+
 export interface ParsedDonationOcrData {
   amount: number;
   upiRef: string;
@@ -90,6 +102,8 @@ export interface ParsedDonationOcrData {
   paymentTime: string;
   paymentDateTime: string;
   beneficiaryName: string | null;
+  beneficiaryUpiId?: string | null;
+  beneficiaryEvidence?: BeneficiaryEvidence;
 }
 
 export interface DonationOcrAmountMeta {
@@ -128,6 +142,8 @@ export type DonationOcrParseResult =
         paymentTime: string | null;
         paymentDateTime: string | null;
         beneficiaryName: string | null;
+        beneficiaryUpiId?: string | null;
+        beneficiaryEvidence?: BeneficiaryEvidence;
       };
       amountMeta?: DonationOcrAmountMeta | null;
     };
@@ -848,30 +864,608 @@ export function extractPaymentDateAndTime(lines: string[]): {
   };
 }
 
+type ReceiptSection = 'hero' | 'recipient' | 'payer' | 'note' | 'meta';
+
+const STRICT_UPI_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}@[a-z0-9][a-z0-9.-]{1,63}$/i;
+const MASKED_UPI_ID_RE = /[*xX•·]{2,}[a-z0-9._-]*@[a-z0-9][a-z0-9.-]{1,63}/i;
+const INLINE_COMPLETE_UPI_RE = /(?<![A-Za-z0-9._%+\-*xX•·])([a-z0-9][a-z0-9._-]{1,63}@[a-z0-9][a-z0-9.-]{1,63})(?![A-Za-z0-9._\-])/gi;
+
+const RECIPIENT_INLINE_HEADER_RE =
+  /^(?:paid\s+to|sent\s+to|transfer(?:red)?\s+to|payment\s+to|money\s+sent\s+to|received\s+from|credited\s+by|payee(?:\s+name)?|beneficiary(?:\s+name)?|merchant(?:\s+name)?|recipient(?:\s+name)?|to|प्राप्तकर्ता(?:\s+नाव)?|लाभार्थी(?:\s+नाव)?|देणगी\s+प्राप्तकर्ता|प्रति|को|भुगतान\s+प्राप्तकर्ता|प्राप्तकर्ता\s+का\s+नाम)(?:\s*[:\-]\s*|\s+)(.+)$/i;
+
+const RECIPIENT_STANDALONE_HEADER_RE =
+  /^(?:paid\s+to|sent\s+to|transfer(?:red)?\s+to|payment\s+to|money\s+sent\s+to|received\s+from|credited\s+by|payee(?:\s+name)?|beneficiary(?:\s+name)?|merchant(?:\s+name)?|recipient(?:\s+name)?|to|प्राप्तकर्ता(?:\s+नाव)?|लाभार्थी(?:\s+नाव)?|देणगी\s+प्राप्तकर्ता|प्रति|को|भुगतान\s+प्राप्तकर्ता|प्राप्तकर्ता\s+का\s+नाम)\s*[:\-]?$/i;
+
+const PAYER_SECTION_HEADER_RE =
+  /^(?:from|paid\s+by|sent\s+by|sent\s+from|debited\s+from|debit\s+account|paid\s+from|remitter(?:\s+name|\s+vpa|\s+upi\s*id)?|payer(?:\s+name|\s+vpa|\s+upi\s*id)?|sender(?:\s+name|\s+vpa|\s+upi\s*id)?|account\s+holder|कडून|प्रेषक|खात्यातून|से|भेजने\s+वाला|भुगतानकर्ता)(?:\s*[:\-]|\s|$)/i;
+
+const NOTE_SECTION_HEADER_RE =
+  /^(?:note|message|remarks?|comment|memo|description|purpose|reason|add\s+a\s+note|payment\s+note|टीप|संदेश|विवरण|कारण|टिप्पणी|रिमार्क|नोट)(?:\s*[:\-]|\s|$)/i;
+
+const UPI_ID_LABEL_RE =
+  /^(?:(?:payee|beneficiary|merchant|recipient|receiver|प्राप्तकर्ता|लाभार्थी)\s+)?(?:upi\s*id|vpa|upi\s*handle|bhim\s*upi\s*id|यूपीआई\s*आईडी|युपीआय\s*आयडी|यूपीआय\s*आयडी)(?:\s*[:\-]\s*|\s*)(.*)$/i;
+
+const PAYER_UPI_ID_LABEL_RE =
+  /^(?:(?:payer|remitter|sender|from|debited|प्रेषक|कडून)\s+)(?:upi\s*id|vpa|upi\s*handle|यूपीआई\s*आईडी|युपीआय\s*आयडी|यूपीआय\s*आयडी)(?:\s*[:\-]\s*|\s*)(.*)$/i;
+
+const SECTION_META_BOUNDARY_RE =
+  /^(?:upi\s*(?:ref|transaction|txn|rrn|lite)|utr|rrn|ref(?:erence)?\s*(?:no|id|number)?|google\s+transaction|transaction\s*(?:id|details?|date|status|no)|txn\s*(?:id|no)|payment\s*(?:method|mode|status|details?|id|date|time|via)|order\s*(?:id|no)|merchant\s*id|bank\s*(?:ref|name|account)|a\/c|acct|account|ifsc|powered\s+by|completed|paid\s+at|paid\s+on|sent\s+on|debited|credited|pay\s+again|send\s+again|view\s+split|split\s+expense|share\s+receipt|download|help|support|banking\s+name|verified\s+merchant|registered\s+name|rupees\s+.+\s+only|bhim\b|paytm\b|phonepe\b|google\s+pay\b|gpay\b|amazon\s+pay\b|cred\b|navi\b|super\.?money\b|whatsapp\b|व्यवहार|संदर्भ|यूटीआर|बँक|खाते|दिनांक|तारीख|वेळ|पुन्हा|यशस्वी|पूर्ण|यूपीआई\s*लाइट|समय|बैंक|खाता)\b/i;
+
+const DIVIDER_LINE_RE = /^[\-_=*•·|—–\s]+$/;
+
+const UI_STOPWORDS_FOR_UPI_WRAP = new Set([
+  'to',
+  'from',
+  'upi',
+  'id',
+  'vpa',
+  'lite',
+  'ref',
+  'utr',
+  'rrn',
+  'no',
+  'bank',
+  'paid',
+  'sent',
+  'completed',
+  'success',
+  'successful',
+  'verified',
+  'pending',
+  'failed',
+  'cancelled',
+  'refunded',
+  'banking',
+  'name',
+  'note',
+  'message',
+  'remarks',
+  'pay',
+  'again',
+  'share',
+  'help',
+  'support',
+  'powered',
+  'paytm',
+  'phonepe',
+  'gpay',
+  'google',
+  'bhim',
+  'amazon',
+  'whatsapp',
+  'navi',
+  'cred',
+  'debited',
+  'credited',
+  'transaction',
+  'txn',
+  'order',
+  'merchant',
+  'date',
+  'time',
+  'union',
+  'state',
+  'hdfc',
+  'icici',
+  'axis',
+  'kotak',
+  'rupees',
+  'only',
+  'amount',
+  'total',
+]);
+
+const KNOWN_COMPLETE_UPI_HANDLES = new Set([
+  'okaxis',
+  'okicici',
+  'okhdfcbank',
+  'oksbi',
+  'ybl',
+  'ibl',
+  'axl',
+  'paytm',
+  'ptyes',
+  'ptaxis',
+  'pthdfc',
+  'ptsbi',
+  'upi',
+  'apl',
+  'rapl',
+  'yapl',
+  'icici',
+  'sbi',
+  'axisbank',
+  'hdfcbank',
+  'kotak',
+  'indus',
+  'federal',
+  'barodampay',
+  'fbl',
+  'jio',
+  'navi',
+  'cred',
+  'superyes',
+  'freecharge',
+  'airtel',
+  'waaxis',
+  'wahdfcbank',
+  'waicici',
+  'wasbi',
+  'postbank',
+  'mahb',
+  'vvsbbank',
+  'idfcbank',
+  'pnb',
+  'cnrb',
+  'uboi',
+  'boi',
+  'cbin',
+  'iob',
+  'dbs',
+  'hsbc',
+  'sc',
+  'citibank',
+  'yesbank',
+  'yespay',
+  'rbl',
+  'slice',
+  'jupiter',
+  'fi',
+  'fam',
+  'pop',
+  'bajajpay',
+]);
+
+function normalizeUpiId(raw: string): string {
+  return sanitizeUntrustedText(raw, 120)
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function isStrictValidUpiId(value: string): boolean {
+  if (!STRICT_UPI_ID_RE.test(value)) return false;
+  const [, domain] = value.split('@');
+  if (!domain || domain.includes('..') || domain.startsWith('.') || domain.endsWith('.') || domain.startsWith('-') || domain.endsWith('-')) {
+    return false;
+  }
+  return true;
+}
+
+function hasConsistentTokenCase(a: string, b: string): boolean {
+  const aLetters = a.replace(/[^A-Za-z]/g, '');
+  const bLetters = b.replace(/[^A-Za-z]/g, '');
+  if (!aLetters || !bLetters) return true;
+  const aLower = aLetters === aLetters.toLowerCase();
+  const aUpper = aLetters === aLetters.toUpperCase();
+  const bLower = bLetters === bLetters.toLowerCase();
+  const bUpper = bLetters === bLetters.toUpperCase();
+  if (aLower && bLower) return true;
+  if (aUpper && bUpper) return true;
+  return false;
+}
+
+function isSafeUpiWrapContinuation(prevToken: string, nextLine: string, explicitUpiSlot: boolean): boolean {
+  const next = nextLine.trim();
+  if (!next || next.includes(' ') || next.includes('@')) return false;
+  if (!/^[A-Za-z0-9.\-_]{1,32}$/.test(next)) return false;
+  if (/^\d+$/.test(next)) return false;
+  if (UI_STOPWORDS_FOR_UPI_WRAP.has(next.toLowerCase())) return false;
+  if (SECTION_META_BOUNDARY_RE.test(next) || PAYER_SECTION_HEADER_RE.test(next) || NOTE_SECTION_HEADER_RE.test(next)) {
+    return false;
+  }
+  if (RECIPIENT_STANDALONE_HEADER_RE.test(next) || DIVIDER_LINE_RE.test(next)) return false;
+
+  // Split right after '@' (e.g. "acct@" + "vvsbbank") is unambiguously a wrap
+  if (prevToken.endsWith('@')) return true;
+
+  const atIdx = prevToken.indexOf('@');
+  if (atIdx < 0) return false;
+  const domainPart = prevToken.slice(atIdx + 1);
+  if (!domainPart) return true;
+
+  // Require matching case (e.g. lowercase "@vvs" + lowercase "bbank", or uppercase "@VVS" + "BBANK")
+  // so a Title Case UI word ("Completed", "Verified", "Pay") never merges into a UPI handle.
+  if (!hasConsistentTokenCase(domainPart, next)) return false;
+
+  const isKnownComplete = KNOWN_COMPLETE_UPI_HANDLES.has(domainPart.toLowerCase());
+  if (isKnownComplete && !explicitUpiSlot) return false;
+  // Even inside a UPI ID slot, never glue a capitalized English word onto a complete known handle
+  if (isKnownComplete && /^[A-Z][a-z]+$/.test(next)) return false;
+  // If handle already ends with a complete known PSP domain and next token is not purely lowercase suffix, stop
+  if (isKnownComplete && next.length > 6) return false;
+
+  return true;
+}
+
 /**
- * Extracts beneficiary / counterparty display name ONLY for user confirmation.
- * NEVER treat this as donor name!
+ * Attempts to read a single-line or wrapped (2-line / narrow 3-line) UPI ID starting at `lines[startIdx]`.
+ * Strictly refuses to auto-correct uncertain OCR characters or swallow UI/status words.
  */
-function extractBeneficiaryName(lines: string[]): string | null {
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const m = line.match(
-      /^(?:paid\s+to|sent\s+to|transfer(?:red)?\s+to|received\s+from|credited\s+by|payee|beneficiary|to|प्राप्तकर्ता)(?:[:\-]\s*|\s+)(.+)$/i
-    );
-    if (m && m[1]) {
-      const cleaned = sanitizeUntrustedText(m[1], 80);
-      if (cleaned.length >= 2 && !/^[\d\s₹.,:/\-]+$/.test(cleaned)) {
-        return cleaned;
+function readUpiIdFromLines(
+  lines: string[],
+  startIdx: number,
+  initialToken: string,
+  explicitUpiSlot: boolean
+): { value: string | null; masked: boolean; partial: boolean; consumedLines: number } {
+  const token = sanitizeUntrustedText(initialToken, 120).trim();
+  if (!token) return { value: null, masked: false, partial: false, consumedLines: 0 };
+
+  if (MASKED_UPI_ID_RE.test(token)) {
+    return { value: null, masked: true, partial: false, consumedLines: 0 };
+  }
+
+  // Case 1: complete or partial handle already contains '@'
+  const singleToken = token.split(/\s+/)[0] ?? '';
+  const hasAt = singleToken.includes('@');
+
+  if (hasAt && !singleToken.endsWith('@')) {
+    const cleanSingle = singleToken.replace(/^[,;:(]+|[,;:)]+$/g, '');
+    // First check if the next line is a genuine wrapped domain suffix (e.g. "@vvs" + "bbank")
+    if (startIdx + 1 < lines.length) {
+      const nextRaw = lines[startIdx + 1].trim();
+      if (isSafeUpiWrapContinuation(cleanSingle, nextRaw, explicitUpiSlot)) {
+        const joined = `${cleanSingle}${nextRaw}`;
+        if (isStrictValidUpiId(joined)) {
+          return {
+            value: normalizeUpiId(joined),
+            masked: false,
+            partial: false,
+            consumedLines: 1,
+          };
+        }
       }
     }
-    if (/^(?:paid\s+to|sent\s+to|received\s+from|to|प्राप्तकर्ता)\s*[:\-]?$/i.test(line) && i + 1 < lines.length) {
-      const next = sanitizeUntrustedText(lines[i + 1], 80);
-      if (next.length >= 2 && !/^[\d\s₹.,:/\-]+$/.test(next) && !/upi|utr|rrn|ref|₹|rs\./i.test(next)) {
-        return next;
+    if (isStrictValidUpiId(cleanSingle)) {
+      return {
+        value: normalizeUpiId(cleanSingle),
+        masked: false,
+        partial: false,
+        consumedLines: 0,
+      };
+    }
+    // Check inline complete UPI ID buried inside a line (e.g. "UPI: user@okaxis (Verified)")
+    INLINE_COMPLETE_UPI_RE.lastIndex = 0;
+    const inlineMatch = INLINE_COMPLETE_UPI_RE.exec(token);
+    if (inlineMatch?.[1] && isStrictValidUpiId(inlineMatch[1])) {
+      return {
+        value: normalizeUpiId(inlineMatch[1]),
+        masked: false,
+        partial: false,
+        consumedLines: 0,
+      };
+    }
+    return { value: null, masked: false, partial: true, consumedLines: 0 };
+  }
+
+  // Case 2: ends right at '@' — join domain line from startIdx + 1
+  if (hasAt && singleToken.endsWith('@')) {
+    const cleanHead = singleToken.replace(/^[,;:(]+/g, '');
+    if (startIdx + 1 < lines.length) {
+      const nextRaw = lines[startIdx + 1].trim();
+      if (isSafeUpiWrapContinuation(cleanHead, nextRaw, explicitUpiSlot)) {
+        let combined = `${cleanHead}${nextRaw}`;
+        let consumed = 1;
+        // Handle rare 3-line wrap ("acct@\nvvs\nbbank")
+        if (startIdx + 2 < lines.length && isSafeUpiWrapContinuation(combined, lines[startIdx + 2].trim(), explicitUpiSlot)) {
+          combined = `${combined}${lines[startIdx + 2].trim()}`;
+          consumed = 2;
+        }
+        if (isStrictValidUpiId(combined)) {
+          return {
+            value: normalizeUpiId(combined),
+            masked: false,
+            partial: false,
+            consumedLines: consumed,
+          };
+        }
       }
+    }
+    return { value: null, masked: false, partial: true, consumedLines: 0 };
+  }
+
+  // Case 3: split BEFORE '@' (only inside explicit UPI ID / VPA slot!)
+  // e.g. Line A: "getepay.gvi.sb0354302"  Line B: "@vvsbbank"
+  // or Line A: "getepay.gvi."  Line B: "sb0354302@vvsbbank"
+  if (explicitUpiSlot && /^[a-z0-9][a-z0-9._-]{1,63}$/i.test(singleToken) && !token.includes(' ') && startIdx + 1 < lines.length) {
+    const nextRaw = lines[startIdx + 1].trim();
+    if (nextRaw.startsWith('@') || (singleToken.match(/[._\-]$/) && nextRaw.includes('@'))) {
+      let combined = `${singleToken}${nextRaw.split(/\s+/)[0] ?? ''}`.replace(/[,;:)]+$/g, '');
+      let consumed = 1;
+      if (
+        startIdx + 2 < lines.length &&
+        combined.includes('@') &&
+        isSafeUpiWrapContinuation(combined, lines[startIdx + 2].trim(), true)
+      ) {
+        combined = `${combined}${lines[startIdx + 2].trim()}`;
+        consumed = 2;
+      }
+      if (isStrictValidUpiId(combined)) {
+        return {
+          value: normalizeUpiId(combined),
+          masked: false,
+          partial: false,
+          consumedLines: consumed,
+        };
+      }
+      return { value: null, masked: false, partial: true, consumedLines: consumed };
     }
   }
-  return null;
+
+  return { value: null, masked: false, partial: false, consumedLines: 0 };
+}
+
+function isValidNameContinuationLine(line: string): boolean {
+  const cleaned = sanitizeUntrustedText(line, 80);
+  if (cleaned.length < 2) return false;
+  if (cleaned.includes('@')) return false;
+  if (DIVIDER_LINE_RE.test(cleaned)) return false;
+  if (RECIPIENT_INLINE_HEADER_RE.test(cleaned) || RECIPIENT_STANDALONE_HEADER_RE.test(cleaned)) return false;
+  if (PAYER_SECTION_HEADER_RE.test(cleaned) || NOTE_SECTION_HEADER_RE.test(cleaned)) return false;
+  if (UPI_ID_LABEL_RE.test(cleaned) || PAYER_UPI_ID_LABEL_RE.test(cleaned)) return false;
+  if (SECTION_META_BOUNDARY_RE.test(cleaned)) return false;
+  if (PHONE_OR_MASKED_CONTACT_LINE_RE.test(cleaned)) return false;
+  if (EXPLICIT_CURRENCY_TOKEN_RE.test(cleaned)) return false;
+  if (/^[\d\s₹.,:/\-]+$/.test(cleaned)) return false;
+  if (/\b(?:upi|utr|rrn|ref\s*no|₹|rs\.|inr)\b/i.test(cleaned)) return false;
+  if (extractDateFromLine(cleaned) || extractTimeFromLine(cleaned)) return false;
+  if (HERO_ACTION_PILL_RE.test(cleaned) || HERO_CONFIRMATION_STATUS_RE.test(cleaned)) return false;
+  if (/^(?:[•*·=\-+|©®™%]+|\d+[.,\d]*)$/.test(cleaned)) return false;
+  return true;
+}
+
+interface ExtractedBeneficiaryDetails {
+  beneficiaryName: string | null;
+  beneficiaryUpiId: string | null;
+  evidence: BeneficiaryEvidence;
+}
+
+/**
+ * Extracts multiline recipient/beneficiary name AND recipient-section-scoped UPI ID(s)
+ * strictly separated from payer (`From:`/`Paid by:`) and payment-note (`Note:`/`Message:`/hero) sections.
+ * NEVER treats beneficiary name as donor name!
+ */
+export function extractBeneficiaryDetails(lines: string[]): ExtractedBeneficiaryDetails {
+  let section: ReceiptSection = 'hero';
+  let hasRecipientSection = false;
+  let recipientNameParts: string[] = [];
+  let capturingName = false;
+  let expectingRecipientUpi = false;
+  let expectingPayerUpi = false;
+  let hasPartialRecipientUpi = false;
+  const recipientUpiSet = new Set<string>();
+  const payerUpiSet = new Set<string>();
+  const noteParts: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const line = sanitizeUntrustedText(rawLine, 140);
+    if (!line) continue;
+
+    if (DIVIDER_LINE_RE.test(line)) {
+      capturingName = false;
+      expectingRecipientUpi = false;
+      expectingPayerUpi = false;
+      if (section === 'recipient') section = 'meta';
+      continue;
+    }
+
+    // 1. Explicit Payer UPI ID label (must precede generic UPI ID check)
+    const payerUpiMatch = line.match(PAYER_UPI_ID_LABEL_RE);
+    if (payerUpiMatch) {
+      section = 'payer';
+      capturingName = false;
+      expectingRecipientUpi = false;
+      expectingPayerUpi = true;
+      const inlineVal = (payerUpiMatch[1] ?? '').trim();
+      if (inlineVal) {
+        const res = readUpiIdFromLines(lines, i, inlineVal, true);
+        if (res.value) payerUpiSet.add(res.value);
+        i += res.consumedLines;
+        expectingPayerUpi = false;
+      }
+      continue;
+    }
+
+    // 2. Explicit Payer section header ("From:", "Paid by:", "Debited from:", "कडून:", etc.)
+    if (PAYER_SECTION_HEADER_RE.test(line)) {
+      section = 'payer';
+      capturingName = false;
+      expectingRecipientUpi = false;
+      expectingPayerUpi = false;
+      if (MASKED_UPI_ID_RE.test(line)) continue;
+      INLINE_COMPLETE_UPI_RE.lastIndex = 0;
+      const inlinePayerUpi = INLINE_COMPLETE_UPI_RE.exec(line);
+      if (inlinePayerUpi?.[1] && isStrictValidUpiId(inlinePayerUpi[1])) {
+        payerUpiSet.add(normalizeUpiId(inlinePayerUpi[1]));
+      }
+      continue;
+    }
+
+    // 3. Explicit Note / Message section header ("Note:", "Message:", "टीप:", "संदेश:", etc.)
+    if (NOTE_SECTION_HEADER_RE.test(line)) {
+      section = 'note';
+      capturingName = false;
+      expectingRecipientUpi = false;
+      expectingPayerUpi = false;
+      noteParts.push(line);
+      continue;
+    }
+
+    // 4. Explicit Recipient section header (take first recipient section only for name)
+    const recInline =
+      !PAYER_SECTION_HEADER_RE.test(line) && !UPI_ID_LABEL_RE.test(line)
+        ? line.match(RECIPIENT_INLINE_HEADER_RE)
+        : null;
+    if (recInline && recInline[1]) {
+      const cleanedFirst = sanitizeUntrustedText(recInline[1], 80);
+      if (cleanedFirst.length >= 2 && !/^[\d\s₹.,:/\-]+$/.test(cleanedFirst)) {
+        section = 'recipient';
+        hasRecipientSection = true;
+        expectingRecipientUpi = false;
+        expectingPayerUpi = false;
+        if (recipientNameParts.length === 0) {
+          recipientNameParts = [cleanedFirst];
+          capturingName = true;
+        }
+        // Handle inline VPA right on the same "To:" line if present (e.g. "To: name@okaxis")
+        if (cleanedFirst.includes('@')) {
+          const inlineRes = readUpiIdFromLines(lines, i, cleanedFirst, false);
+          if (inlineRes.value) {
+            recipientUpiSet.add(inlineRes.value);
+            recipientNameParts = [];
+            capturingName = false;
+          } else if (inlineRes.partial) {
+            hasPartialRecipientUpi = true;
+          }
+          i += inlineRes.consumedLines;
+        }
+        continue;
+      }
+    }
+    if (RECIPIENT_STANDALONE_HEADER_RE.test(line)) {
+      section = 'recipient';
+      hasRecipientSection = true;
+      capturingName = recipientNameParts.length === 0;
+      expectingRecipientUpi = false;
+      expectingPayerUpi = false;
+      continue;
+    }
+
+    // 5. Generic UPI ID / VPA label (scoped strictly to current section!)
+    const upiLabelMatch = line.match(UPI_ID_LABEL_RE);
+    if (upiLabelMatch) {
+      capturingName = false;
+      const inlineVal = (upiLabelMatch[1] ?? '').trim();
+      const labelExplicitlyRecipient = /^(?:payee|beneficiary|merchant|recipient|receiver|प्राप्तकर्ता|लाभार्थी)\b/i.test(line);
+      if (labelExplicitlyRecipient) {
+        section = 'recipient';
+        hasRecipientSection = true;
+      }
+      if (section === 'recipient') {
+        expectingRecipientUpi = true;
+        expectingPayerUpi = false;
+        if (inlineVal) {
+          const res = readUpiIdFromLines(lines, i, inlineVal, true);
+          if (res.value) {
+            recipientUpiSet.add(res.value);
+            expectingRecipientUpi = false;
+          } else if (res.partial) {
+            hasPartialRecipientUpi = true;
+            expectingRecipientUpi = false;
+          }
+          i += res.consumedLines;
+        }
+      } else if (section === 'payer') {
+        expectingPayerUpi = true;
+        expectingRecipientUpi = false;
+        if (inlineVal) {
+          const res = readUpiIdFromLines(lines, i, inlineVal, true);
+          if (res.value) payerUpiSet.add(res.value);
+          i += res.consumedLines;
+          expectingPayerUpi = false;
+        }
+      } else if (section === 'note') {
+        noteParts.push(line);
+      }
+      continue;
+    }
+
+    // 6. Hard section exit on transaction / bank / footer metadata
+    if (SECTION_META_BOUNDARY_RE.test(line)) {
+      capturingName = false;
+      expectingRecipientUpi = false;
+      expectingPayerUpi = false;
+      if (section === 'recipient' || section === 'payer') {
+        // Keep section as 'meta' on hard transaction boundaries like "UPI Ref No:" or "Powered by"
+        if (/^(?:upi\s*(?:ref|transaction|txn|rrn)|utr|rrn|ref(?:erence)?|google\s+transaction|transaction\s*(?:id|details?|date|status)|txn\s*(?:id|no)|order\s*(?:id|no)|powered\s+by|pay\s+again|send\s+again|view\s+split|split\s+expense|share\s+receipt|download|help|support|व्यवहार|संदर्भ|यूटीआर|पुन्हा)/i.test(line)) {
+          section = 'meta';
+        }
+      }
+      continue;
+    }
+
+    // 7. Handle lines inside current section
+    if (section === 'note') {
+      noteParts.push(line);
+      continue;
+    }
+
+    if (section === 'hero') {
+      // Hero payment notes (e.g. Paytm "= Donation ...") are strictly excluded from recipient matching
+      if (noteParts.length < 4 && (/\bdonation\b|\bnote\b|\bmessage\b/i.test(line) || /^[=•·"'“]/.test(line))) {
+        noteParts.push(line);
+      }
+      continue;
+    }
+
+    if (section === 'payer') {
+      if (expectingPayerUpi || line.includes('@')) {
+        const res = readUpiIdFromLines(lines, i, line, expectingPayerUpi);
+        if (res.value) payerUpiSet.add(res.value);
+        i += res.consumedLines;
+        expectingPayerUpi = false;
+      }
+      continue;
+    }
+
+    if (section === 'recipient') {
+      // Explicit slot right after "UPI ID:" / "VPA:"
+      if (expectingRecipientUpi) {
+        const res = readUpiIdFromLines(lines, i, line, true);
+        if (res.value) {
+          recipientUpiSet.add(res.value);
+        } else if (res.partial) {
+          hasPartialRecipientUpi = true;
+        }
+        i += res.consumedLines;
+        expectingRecipientUpi = false;
+        continue;
+      }
+
+      // Direct UPI ID line immediately beneath recipient name (e.g. Google Pay / PhonePe)
+      if (line.includes('@') && !MASKED_UPI_ID_RE.test(line)) {
+        capturingName = false;
+        const res = readUpiIdFromLines(lines, i, line, false);
+        if (res.value) {
+          recipientUpiSet.add(res.value);
+        } else if (res.partial) {
+          hasPartialRecipientUpi = true;
+        }
+        i += res.consumedLines;
+        continue;
+      }
+
+      // Multiline recipient name continuation (max 4 lines total)
+      if (capturingName && recipientNameParts.length < 4 && isValidNameContinuationLine(line)) {
+        recipientNameParts.push(line);
+        continue;
+      }
+
+      capturingName = false;
+    }
+  }
+
+  const recipientUpiIds = [...recipientUpiSet];
+  const payerUpiIds = [...payerUpiSet];
+  const conflictingRecipientUpiIds = recipientUpiIds.length > 1;
+  const beneficiaryName =
+    recipientNameParts.length > 0
+      ? sanitizeUntrustedText(recipientNameParts.join(' '), 140) || null
+      : null;
+
+  return {
+    beneficiaryName,
+    beneficiaryUpiId: conflictingRecipientUpiIds ? null : (recipientUpiIds[0] ?? null),
+    evidence: {
+      recipientUpiIds,
+      payerUpiIds,
+      hasRecipientSection,
+      ...(hasPartialRecipientUpi ? { hasPartialRecipientUpi: true } : {}),
+      ...(conflictingRecipientUpiIds ? { conflictingRecipientUpiIds: true } : {}),
+      ...(noteParts.length > 0 ? { noteText: sanitizeUntrustedText(noteParts.join(' '), 200) } : {}),
+    },
+  };
 }
 
 export function parseDonationOcrText(rawText: string): DonationOcrParseResult {
@@ -896,7 +1490,7 @@ export function parseDonationOcrText(rawText: string): DonationOcrParseResult {
   const amountCandidates = extractAmountCandidates(lines);
   const upiRef = extractUpiReference(lines);
   const { paymentDate, paymentTime, paymentDateTime } = extractPaymentDateAndTime(lines);
-  const beneficiaryName = extractBeneficiaryName(lines);
+  const { beneficiaryName, beneficiaryUpiId, evidence: beneficiaryEvidence } = extractBeneficiaryDetails(lines);
 
   let selectedCandidate: AmountCandidate | null = null;
   if (amountCandidates.length === 1) {
@@ -942,6 +1536,8 @@ export function parseDonationOcrText(rawText: string): DonationOcrParseResult {
         paymentTime,
         paymentDateTime,
         beneficiaryName,
+        beneficiaryUpiId,
+        beneficiaryEvidence,
       },
       amountMeta,
     };
@@ -956,6 +1552,8 @@ export function parseDonationOcrText(rawText: string): DonationOcrParseResult {
       paymentTime: paymentTime!,
       paymentDateTime: `${paymentDate!}, ${paymentTime!}`,
       beneficiaryName,
+      beneficiaryUpiId,
+      beneficiaryEvidence,
     },
     amountMeta: amountMeta ?? undefined,
   };
@@ -1087,22 +1685,66 @@ export function reconcileDonationOcrPasses(
   let paymentDate: string | null = null;
   let paymentTime: string | null = null;
   let beneficiaryName: string | null = null;
+  const recipientUpiSet = new Set<string>();
+  const payerUpiSet = new Set<string>();
+  let hasRecipientSection = false;
+  let hasPartialRecipientUpi = false;
+  let conflictingRecipientUpiIds = false;
+  let noteText: string | null = null;
+
+  const considerBeneficiaryName = (cand: string | null | undefined) => {
+    if (!cand) return;
+    if (!beneficiaryName) {
+      beneficiaryName = cand;
+      return;
+    }
+    // Prefer the longest clean non-VPA multiline recipient name across passes
+    if (!cand.includes('@') && cand.length > beneficiaryName.length) {
+      beneficiaryName = cand;
+    }
+  };
+
+  const mergeEvidence = (upiId?: string | null, ev?: BeneficiaryEvidence) => {
+    if (upiId) recipientUpiSet.add(normalizeUpiId(upiId));
+    if (!ev) return;
+    if (ev.hasRecipientSection) hasRecipientSection = true;
+    if (ev.hasPartialRecipientUpi) hasPartialRecipientUpi = true;
+    if (ev.conflictingRecipientUpiIds) conflictingRecipientUpiIds = true;
+    for (const r of ev.recipientUpiIds) recipientUpiSet.add(normalizeUpiId(r));
+    for (const p of ev.payerUpiIds) payerUpiSet.add(normalizeUpiId(p));
+    if (!noteText && ev.noteText) noteText = ev.noteText;
+  };
 
   for (const pass of passes) {
     if (pass.status === 'ready') {
       if (!upiRef) upiRef = pass.data.upiRef;
       if (!paymentDate) paymentDate = pass.data.paymentDate;
       if (!paymentTime) paymentTime = pass.data.paymentTime;
-      if (!beneficiaryName && pass.data.beneficiaryName) beneficiaryName = pass.data.beneficiaryName;
+      considerBeneficiaryName(pass.data.beneficiaryName);
+      mergeEvidence(pass.data.beneficiaryUpiId, pass.data.beneficiaryEvidence);
     } else if (pass.status === 'unreadable_essential') {
       if (!upiRef && pass.partial.upiRef) upiRef = pass.partial.upiRef;
       if (!paymentDate && pass.partial.paymentDate) paymentDate = pass.partial.paymentDate;
       if (!paymentTime && pass.partial.paymentTime) paymentTime = pass.partial.paymentTime;
-      if (!beneficiaryName && pass.partial.beneficiaryName) {
-        beneficiaryName = pass.partial.beneficiaryName;
-      }
+      considerBeneficiaryName(pass.partial.beneficiaryName);
+      mergeEvidence(pass.partial.beneficiaryUpiId, pass.partial.beneficiaryEvidence);
     }
   }
+
+  const recipientUpiIds = [...recipientUpiSet];
+  const payerUpiIds = [...payerUpiSet];
+  if (recipientUpiIds.length > 1) {
+    conflictingRecipientUpiIds = true;
+  }
+  const beneficiaryUpiId = conflictingRecipientUpiIds ? null : (recipientUpiIds[0] ?? null);
+  const beneficiaryEvidence: BeneficiaryEvidence = {
+    recipientUpiIds,
+    payerUpiIds,
+    hasRecipientSection,
+    ...(hasPartialRecipientUpi ? { hasPartialRecipientUpi: true } : {}),
+    ...(conflictingRecipientUpiIds ? { conflictingRecipientUpiIds: true } : {}),
+    ...(noteText ? { noteText } : {}),
+  };
 
   const missingFields: EssentialOcrField[] = [];
   if (finalAmount === null) missingFields.push('amount');
@@ -1121,6 +1763,8 @@ export function reconcileDonationOcrPasses(
         paymentTime,
         paymentDateTime: paymentDate && paymentTime ? `${paymentDate}, ${paymentTime}` : paymentDate ?? paymentTime,
         beneficiaryName,
+        beneficiaryUpiId,
+        beneficiaryEvidence,
       },
       amountMeta: finalAmountMeta ?? null,
     };
@@ -1135,6 +1779,8 @@ export function reconcileDonationOcrPasses(
       paymentTime: paymentTime!,
       paymentDateTime: `${paymentDate!}, ${paymentTime!}`,
       beneficiaryName,
+      beneficiaryUpiId,
+      beneficiaryEvidence,
     },
     amountMeta: finalAmountMeta,
   };
@@ -1154,6 +1800,7 @@ export type DonorValidationErrorCode =
   | 'workflow_blocked_no_test_qr'
   | 'ocr_not_ready'
   | 'wrong_beneficiary'
+  | 'beneficiary_conflict'
   | 'donor_name_required'
   | 'donor_name_matches_beneficiary_warning'
   | 'city_required';
@@ -1161,7 +1808,38 @@ export type DonorValidationErrorCode =
 export type DonationBeneficiaryStatus =
   | 'official_match'
   | 'unverified_missing'
+  | 'conflict'
   | 'wrong_beneficiary';
+
+export type DonationBeneficiaryMatchSource =
+  | 'exact_upi_id'
+  | 'exact_upi_payee_name'
+  | 'owner_provided_alias'
+  | 'darbar_identity'
+  | 'merchant_code_pair'
+  | 'none';
+
+export interface DonationBeneficiaryEvaluation {
+  status: DonationBeneficiaryStatus;
+  matchSource: DonationBeneficiaryMatchSource;
+  /** True whenever match relies on name/alias or missing data (exactUpiPayeeName unverified). */
+  provisionalOnly: boolean;
+  /** Short machine-readable reason for UI messaging & diagnostics (no PII). */
+  reason:
+    | 'exact_recipient_upi_match'
+    | 'exact_payee_name_match'
+    | 'owner_alias_match'
+    | 'darbar_identity_match'
+    | 'merchant_code_match'
+    | 'missing_or_generic'
+    | 'incomplete_recipient_name'
+    | 'partial_recipient_upi'
+    | 'multiple_recipient_upis'
+    | 'upi_name_conflict'
+    | 'upi_id_mismatch'
+    | 'commercial_disqualifier'
+    | 'unrecognized_payee';
+}
 
 export type DonorFormValidationResult =
   | {
@@ -1171,18 +1849,13 @@ export type DonorFormValidationResult =
       mode: 'official' | 'dev_test';
       beneficiaryStatus: DonationBeneficiaryStatus;
       beneficiaryUnverified: boolean;
+      beneficiaryEvaluation?: DonationBeneficiaryEvaluation;
     }
   | {
       valid: false;
       errors: DonorValidationErrorCode[];
+      beneficiaryEvaluation?: DonationBeneficiaryEvaluation;
     };
-
-const STRONG_OFFICIAL_BENEFICIARY_IDS = [
-  'getepay',
-  'sb0354302',
-  'vvsbbank',
-  'getepay.gvi.sb0354302@vvsbbank',
-];
 
 const COMMERCIAL_DISQUALIFIER_LATIN = new Set([
   'store',
@@ -1488,77 +2161,91 @@ function tokenizePayee(value: string): string[] {
     .filter(t => t.length > 0);
 }
 
-/**
- * Classifies an OCR-detected beneficiary/payee string into:
- * - `'official_match'`: matches exact configured official VPA / merchant ID / `exactUpiPayeeName`,
- *   or a specific multi-token Darbar identity with no disqualifying commercial indicators.
- * - `'unverified_missing'`: null, unreadable, too short, or generic UPI UI fragment (must show
- *   explicit provisional beneficiary-unverified warning in UI & generated PDF).
- * - `'wrong_beneficiary'`: identifiable unrelated payee, including commercial names containing
- *   generic words such as "Swami", "Seva", or "Darbar".
- */
-export function classifyDonationBeneficiary(
+function analyzePayeeName(
   detectedName: string | null | undefined,
   config?: Readonly<OfficialDonationConfig>
-): DonationBeneficiaryStatus {
-  if (!detectedName) return 'unverified_missing';
+): {
+  kind:
+    | 'missing'
+    | 'exact_vpa_match'
+    | 'exact_vpa_mismatch'
+    | 'exact_payee_name'
+    | 'owner_alias'
+    | 'merchant_code_pair'
+    | 'darbar_identity'
+    | 'incomplete_swami_samarth'
+    | 'commercial_disqualifier'
+    | 'unrelated';
+} {
+  if (!detectedName) return { kind: 'missing' };
   const cleaned = normalizeForPayeeMatch(detectedName);
-  if (cleaned.length < 3) return 'unverified_missing';
+  if (cleaned.length < 3) return { kind: 'missing' };
 
-  // Ignore generic UI fragments or punctuation-only strings that are not actual payee names
   if (
     /^(?:upi|bank|verified|paid|sent|completed|successful|n\/a|na|unknown|merchant|payee|beneficiary|receiver|प्राप्तकर्ता|यशस्वी|पूर्ण)$/.test(
       cleaned
     )
   ) {
-    return 'unverified_missing';
+    return { kind: 'missing' };
   }
   if (!/[a-z\u0900-\u097f]/i.test(cleaned)) {
-    return 'unverified_missing';
+    return { kind: 'missing' };
+  }
+
+  const officialUpiNorm = config?.officialUpiDisplay
+    ? normalizeUpiId(config.officialUpiDisplay)
+    : 'getepay.gvi.sb0354302@vvsbbank';
+
+  // If the passed string itself contains a UPI ID ('@'), enforce EXACT normalized match only!
+  // Never accept 1-char-diff / wrong-merchant VPAs containing "getepay" or "vvsbbank".
+  if (cleaned.includes('@')) {
+    const compactVpa = normalizeUpiId(cleaned);
+    if (compactVpa === officialUpiNorm) {
+      return { kind: 'exact_vpa_match' };
+    }
+    return { kind: 'exact_vpa_mismatch' };
   }
 
   const compactCleaned = cleaned.replace(/[^a-z0-9\u0900-\u097f]+/g, '');
   const tokens = tokenizePayee(cleaned);
   const tokenSet = new Set(tokens);
 
-  // 1. Exact configured official UPI payee name (when owner supplies it)
+  // 1. Exact configured official UPI payee name (when independently supplied by owner)
   if (config?.exactUpiPayeeName) {
     const exactNorm = normalizeForPayeeMatch(config.exactUpiPayeeName);
     const exactCompact = exactNorm.replace(/[^a-z0-9\u0900-\u097f]+/g, '');
-    if (
-      exactNorm.length >= 4 &&
-      (cleaned === exactNorm || compactCleaned === exactCompact || cleaned.includes(exactNorm))
-    ) {
-      return 'official_match';
+    if (exactNorm.length >= 4 && (cleaned === exactNorm || compactCleaned === exactCompact)) {
+      return { kind: 'exact_payee_name' };
     }
   }
 
-  // 2. Strong official merchant / VPA identifiers (never generic words)
-  if (config?.officialUpiDisplay) {
-    const upiNorm = normalizeForPayeeMatch(config.officialUpiDisplay);
-    const upiCompact = upiNorm.replace(/[^a-z0-9\u0900-\u097f]+/g, '');
-    if (upiNorm.length >= 8 && (cleaned.includes(upiNorm) || compactCleaned.includes(upiCompact))) {
-      return 'official_match';
-    }
-  }
-  for (const strongId of STRONG_OFFICIAL_BENEFICIARY_IDS) {
-    const idCompact = strongId.replace(/[^a-z0-9]+/g, '');
-    if (cleaned.includes(strongId) || compactCleaned.includes(idCompact)) {
-      return 'official_match';
+  // 2. Owner-provided beneficiary aliases (provisional matching only — NOT bank-verified!)
+  if (config?.ownerProvidedBeneficiaryAliases?.length) {
+    for (const alias of config.ownerProvidedBeneficiaryAliases) {
+      const aliasNorm = normalizeForPayeeMatch(alias);
+      const aliasCompact = aliasNorm.replace(/[^a-z0-9\u0900-\u097f]+/g, '');
+      if (aliasNorm.length >= 6 && (cleaned === aliasNorm || compactCleaned === aliasCompact)) {
+        return { kind: 'owner_alias' };
+      }
     }
   }
 
   // 3. Reject commercial / business payees even when they include Swami / Seva / Darbar
   for (const t of tokens) {
     if (COMMERCIAL_DISQUALIFIER_LATIN.has(t)) {
-      return 'wrong_beneficiary';
+      return { kind: 'commercial_disqualifier' };
     }
   }
   if (COMMERCIAL_DISQUALIFIER_DEVANAGARI.some(word => cleaned.includes(word))) {
-    return 'wrong_beneficiary';
+    return { kind: 'commercial_disqualifier' };
   }
 
-  // 4. Multi-token legitimate Darbar identity match (never accepts single generic word alone)
+  // 4. Legacy non-VPA merchant code pair ("GETEPAY SB0354302" — BOTH tokens required, never alone!)
+  if (tokenSet.has('getepay') && tokenSet.has('sb0354302')) {
+    return { kind: 'merchant_code_pair' };
+  }
+
+  // 5. Multi-token legitimate Darbar / Trust identity match
   const hasSwami = tokenSet.has('swami') || tokenSet.has('swamiji') || cleaned.includes('स्वामी');
   const hasSamarth = tokenSet.has('samarth') || tokenSet.has('samartha') || cleaned.includes('समर्थ');
   const hasDarbar = tokenSet.has('darbar') || cleaned.includes('दरबार');
@@ -1566,33 +2253,248 @@ export function classifyDonationBeneficiary(
   const hasJaysingpur =
     tokenSet.has('jaysingpur') || tokenSet.has('jaysinghpur') || cleaned.includes('जयसिंगपूर');
   const hasKendra = tokenSet.has('kendra') || cleaned.includes('केंद्र');
+  const hasAnna = tokenSet.has('anna') || cleaned.includes('अन्न');
+  const hasChhatra = tokenSet.has('chhatra') || tokenSet.has('chatra') || cleaned.includes('छत्र');
+  const hasBhaktaseva =
+    tokenSet.has('bhaktaseva') ||
+    (tokenSet.has('bhakta') && hasSeva) ||
+    cleaned.includes('भक्तसेवा');
+  const hasTrust = tokenSet.has('trust') || cleaned.includes('ट्रस्ट');
 
-  const isMultiTokenDarbarMatch =
+  if (
     (hasSwami && hasSamarth && (hasDarbar || hasSeva || hasJaysingpur || hasKendra)) ||
     (hasSwami && hasDarbar) ||
     (hasSamarth && hasDarbar) ||
     (hasSeva && hasDarbar) ||
-    (hasDarbar && hasJaysingpur);
-
-  if (isMultiTokenDarbarMatch) {
-    return 'official_match';
+    (hasDarbar && hasJaysingpur)
+  ) {
+    return { kind: 'darbar_identity' };
   }
 
-  return 'wrong_beneficiary';
+  // Owner-provided Trust structure (provisional alias match, no commercial disqualifiers)
+  if (
+    (hasSwami && hasSamarth && hasAnna && hasChhatra) ||
+    (hasAnna && hasChhatra && hasBhaktaseva && hasTrust)
+  ) {
+    return { kind: 'owner_alias' };
+  }
+
+  // Truncated / incomplete multi-token "Swami Samarth" name (e.g. OCR captured line 1 only).
+  // Must stay unverified/incomplete (manual review) — NOT a confirmed wrong-beneficiary mismatch!
+  if (hasSwami && hasSamarth) {
+    return { kind: 'incomplete_swami_samarth' };
+  }
+
+  return { kind: 'unrelated' };
 }
 
 /**
- * Returns true when OCR detected an identifiable beneficiary string that does NOT match
- * the official Darbar/Getepay identity (including commercial payees using generic words
- * such as "Swami", "Seva", or "Darbar").
- * Missing / unreadable beneficiaries return false here (and are classified as
- * `'unverified_missing'` by `classifyDonationBeneficiary` for provisional warning handling).
+ * Evaluates OCR-extracted recipient name + recipient-section-scoped UPI ID evidence against the
+ * authoritative official Darbar configuration.
+ * - Exact normalized recipient UPI ID match takes precedence over abbreviated/truncated names.
+ * - Never accepts payer UPI IDs, payment notes, different recipient VPAs, or conflicting evidence.
+ * - Distinguishes confirmed mismatch, conflict, incomplete extraction, and match.
+ */
+export function evaluateDonationBeneficiary(
+  input: {
+    beneficiaryName?: string | null;
+    beneficiaryUpiId?: string | null;
+    beneficiaryEvidence?: BeneficiaryEvidence | null;
+  },
+  config?: Readonly<OfficialDonationConfig>
+): DonationBeneficiaryEvaluation {
+  const officialUpiNorm = config?.officialUpiDisplay
+    ? normalizeUpiId(config.officialUpiDisplay)
+    : 'getepay.gvi.sb0354302@vvsbbank';
+
+  const recipientUpiSet = new Set<string>();
+  if (input.beneficiaryUpiId) {
+    const norm = normalizeUpiId(input.beneficiaryUpiId);
+    if (isStrictValidUpiId(norm)) recipientUpiSet.add(norm);
+  }
+  for (const r of input.beneficiaryEvidence?.recipientUpiIds ?? []) {
+    const norm = normalizeUpiId(r);
+    if (isStrictValidUpiId(norm)) recipientUpiSet.add(norm);
+  }
+
+  const nameAnalysis = analyzePayeeName(input.beneficiaryName, config);
+
+  // 1. Multiple distinct recipient UPI IDs observed -> ALWAYS conflict (never guess silently)
+  if (input.beneficiaryEvidence?.conflictingRecipientUpiIds || recipientUpiSet.size > 1) {
+    return {
+      status: 'conflict',
+      matchSource: 'none',
+      provisionalOnly: true,
+      reason: 'multiple_recipient_upis',
+    };
+  }
+
+  // 2. Authoritative recipient-section UPI ID check
+  if (recipientUpiSet.size === 1) {
+    const recUpi = [...recipientUpiSet][0];
+    if (recUpi === officialUpiNorm) {
+      // Exact official recipient UPI ID takes precedence over abbreviated/missing names,
+      // EXCEPT when paired with an unmistakably commercial or unrelated recipient name (conflict!).
+      if (
+        nameAnalysis.kind === 'commercial_disqualifier' ||
+        nameAnalysis.kind === 'unrelated' ||
+        nameAnalysis.kind === 'exact_vpa_mismatch'
+      ) {
+        return {
+          status: 'conflict',
+          matchSource: 'none',
+          provisionalOnly: true,
+          reason: 'upi_name_conflict',
+        };
+      }
+      return {
+        status: 'official_match',
+        matchSource: 'exact_upi_id',
+        provisionalOnly: true,
+        reason: 'exact_recipient_upi_match',
+      };
+    }
+
+    // Recipient UPI ID does NOT match official account!
+    // If recipient name claims to be Darbar / Trust, report conflict; otherwise confirmed mismatch.
+    if (
+      nameAnalysis.kind === 'exact_payee_name' ||
+      nameAnalysis.kind === 'owner_alias' ||
+      nameAnalysis.kind === 'darbar_identity' ||
+      nameAnalysis.kind === 'merchant_code_pair' ||
+      nameAnalysis.kind === 'incomplete_swami_samarth'
+    ) {
+      return {
+        status: 'conflict',
+        matchSource: 'none',
+        provisionalOnly: true,
+        reason: 'upi_name_conflict',
+      };
+    }
+    return {
+      status: 'wrong_beneficiary',
+      matchSource: 'none',
+      provisionalOnly: true,
+      reason: 'upi_id_mismatch',
+    };
+  }
+
+  // 3. No complete recipient UPI ID extracted — evaluate name & partial-UPI evidence carefully
+  switch (nameAnalysis.kind) {
+    case 'exact_vpa_match':
+      return {
+        status: 'official_match',
+        matchSource: 'exact_upi_id',
+        provisionalOnly: true,
+        reason: 'exact_recipient_upi_match',
+      };
+    case 'exact_vpa_mismatch':
+      return {
+        status: 'wrong_beneficiary',
+        matchSource: 'none',
+        provisionalOnly: true,
+        reason: 'upi_id_mismatch',
+      };
+    case 'exact_payee_name':
+      return {
+        status: 'official_match',
+        matchSource: 'exact_upi_payee_name',
+        provisionalOnly: false,
+        reason: 'exact_payee_name_match',
+      };
+    case 'owner_alias':
+      return {
+        status: 'official_match',
+        matchSource: 'owner_provided_alias',
+        provisionalOnly: true,
+        reason: 'owner_alias_match',
+      };
+    case 'merchant_code_pair':
+      return {
+        status: 'official_match',
+        matchSource: 'merchant_code_pair',
+        provisionalOnly: true,
+        reason: 'merchant_code_match',
+      };
+    case 'darbar_identity':
+      return {
+        status: 'official_match',
+        matchSource: 'darbar_identity',
+        provisionalOnly: true,
+        reason: 'darbar_identity_match',
+      };
+    case 'incomplete_swami_samarth':
+      return {
+        status: 'unverified_missing',
+        matchSource: 'none',
+        provisionalOnly: true,
+        reason: 'incomplete_recipient_name',
+      };
+    case 'missing':
+      return {
+        status: 'unverified_missing',
+        matchSource: 'none',
+        provisionalOnly: true,
+        reason: input.beneficiaryEvidence?.hasPartialRecipientUpi
+          ? 'partial_recipient_upi'
+          : 'missing_or_generic',
+      };
+    case 'commercial_disqualifier':
+      return {
+        status: 'wrong_beneficiary',
+        matchSource: 'none',
+        provisionalOnly: true,
+        reason: 'commercial_disqualifier',
+      };
+    case 'unrelated':
+    default:
+      return {
+        status: 'wrong_beneficiary',
+        matchSource: 'none',
+        provisionalOnly: true,
+        reason: 'unrecognized_payee',
+      };
+  }
+}
+
+/**
+ * Classifies an OCR-detected beneficiary/payee string (and optional structured recipient-UPI
+ * evidence) into `'official_match'`, `'unverified_missing'`, `'conflict'`, or `'wrong_beneficiary'`.
+ */
+export function classifyDonationBeneficiary(
+  detectedName: string | null | undefined,
+  config?: Readonly<OfficialDonationConfig>,
+  recipientEvidence?: {
+    beneficiaryUpiId?: string | null;
+    beneficiaryEvidence?: BeneficiaryEvidence | null;
+  }
+): DonationBeneficiaryStatus {
+  return evaluateDonationBeneficiary(
+    {
+      beneficiaryName: detectedName,
+      beneficiaryUpiId: recipientEvidence?.beneficiaryUpiId,
+      beneficiaryEvidence: recipientEvidence?.beneficiaryEvidence,
+    },
+    config
+  ).status;
+}
+
+/**
+ * Returns true when OCR detected an identifiable beneficiary string (or conflicting evidence)
+ * that does NOT match the official Darbar/Getepay identity.
+ * Missing / incomplete beneficiaries return false here (and are classified as
+ * `'unverified_missing'` for safe manual review & provisional warning handling).
  */
 export function isWrongBeneficiaryDetected(
   detectedName: string | null | undefined,
-  config?: Readonly<OfficialDonationConfig>
+  config?: Readonly<OfficialDonationConfig>,
+  recipientEvidence?: {
+    beneficiaryUpiId?: string | null;
+    beneficiaryEvidence?: BeneficiaryEvidence | null;
+  }
 ): boolean {
-  return classifyDonationBeneficiary(detectedName, config) === 'wrong_beneficiary';
+  const status = classifyDonationBeneficiary(detectedName, config, recipientEvidence);
+  return status === 'wrong_beneficiary' || status === 'conflict';
 }
 
 export function validateDonorSubmission(input: DonorFormValidationInput): DonorFormValidationResult {
@@ -1617,16 +2519,26 @@ export function validateDonorSubmission(input: DonorFormValidationInput): DonorF
     input.ocrResult.data.paymentDate.trim().length > 0 &&
     input.ocrResult.data.paymentTime.trim().length > 0;
 
+  let beneficiaryEvaluation: DonationBeneficiaryEvaluation | undefined;
   let beneficiaryStatus: DonationBeneficiaryStatus = 'unverified_missing';
   if (!hasAllFourEssentials) {
     errors.push('ocr_not_ready');
   } else if (input.ocrResult?.status === 'ready') {
-    beneficiaryStatus = classifyDonationBeneficiary(
-      input.ocrResult.data.beneficiaryName,
+    beneficiaryEvaluation = evaluateDonationBeneficiary(
+      {
+        beneficiaryName: input.ocrResult.data.beneficiaryName,
+        beneficiaryUpiId: input.ocrResult.data.beneficiaryUpiId,
+        beneficiaryEvidence: input.ocrResult.data.beneficiaryEvidence,
+      },
       input.officialConfig
     );
-    if (gate.mode === 'official' && beneficiaryStatus === 'wrong_beneficiary') {
-      errors.push('wrong_beneficiary');
+    beneficiaryStatus = beneficiaryEvaluation.status;
+    if (gate.mode === 'official') {
+      if (beneficiaryStatus === 'conflict') {
+        errors.push('beneficiary_conflict');
+      } else if (beneficiaryStatus === 'wrong_beneficiary') {
+        errors.push('wrong_beneficiary');
+      }
     }
   }
 
@@ -1641,7 +2553,7 @@ export function validateDonorSubmission(input: DonorFormValidationInput): DonorF
   }
 
   if (errors.length > 0 || gate.mode === 'blocked_production' || gate.mode === 'blocked_dev_no_qr') {
-    return { valid: false, errors };
+    return { valid: false, errors, ...(beneficiaryEvaluation ? { beneficiaryEvaluation } : {}) };
   }
 
   return {
@@ -1651,5 +2563,6 @@ export function validateDonorSubmission(input: DonorFormValidationInput): DonorF
     mode: gate.mode,
     beneficiaryStatus,
     beneficiaryUnverified: beneficiaryStatus !== 'official_match',
+    ...(beneficiaryEvaluation ? { beneficiaryEvaluation } : {}),
   };
 }

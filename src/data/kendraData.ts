@@ -21,6 +21,11 @@ export interface OfficialDonationConfig {
   officialQrAssetPath: string | null;
   officialBeneficiaryName: string | null;
   exactUpiPayeeName?: string | null;
+  /**
+   * Owner-provided beneficiary display aliases observed in UPI apps (for provisional name
+   * matching only — NOT independently bank-verified).
+   */
+  ownerProvidedBeneficiaryAliases?: readonly string[];
   officialUpiDisplay: string | null;
   lastVerifiedNote: string | null;
 }
@@ -30,9 +35,12 @@ export const DONATION_OFFICIAL_CONFIG: Readonly<OfficialDonationConfig> = Object
   officialQrAssetPath: DARBAR_QR_PLAIN_ASSET_PATH,
   officialBeneficiaryName: 'Shri Swami Samarth Seva Darbar, Jaysingpur',
   exactUpiPayeeName: null,
+  ownerProvidedBeneficiaryAliases: Object.freeze([
+    'Shri Swami Samarth Anna Chhatra Va Bhaktaseva Trust',
+  ]),
   officialUpiDisplay: DARBAR_OFFICIAL_UPI_ID,
   lastVerifiedNote:
-    'M05-R8 (2026-12-22): Owner confirmed Darbar QR ownership (Getepay.gvi.SB0354302@vvsbbank) and approved production PDF acknowledgement activation. exactUpiPayeeName awaits exact UPI app display string.',
+    'M05-R8 (2026-12-22): Owner confirmed Darbar QR ownership (Getepay.gvi.SB0354302@vvsbbank) and approved production PDF acknowledgement activation. MP092 (2027-01-02): Added owner-provided Paytm/trust recipient alias for provisional matching only; exactUpiPayeeName remains null (not independently bank-verified).',
 });
 
 export function isOfficialDonationEnabled(

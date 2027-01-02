@@ -15,6 +15,7 @@ export interface TempleGalleryResponse {
   fetchedAt: string;
   source: 'live' | 'cache' | 'fallback';
   order?: 'newest' | 'album';
+  emptyConfirmed?: boolean;
 }
 
 /**

@@ -111,8 +111,8 @@ export default defineConfig(({ command, mode }) => {
                 cacheName: 'swami-gallery-feed-cache',
                 networkTimeoutSeconds: 3,
                 expiration: {
-                  maxEntries: 5,
-                  maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
+                  maxEntries: 3,
+                  maxAgeSeconds: 60 * 60 * 24, // 1 day
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
@@ -125,8 +125,8 @@ export default defineConfig(({ command, mode }) => {
               options: {
                 cacheName: 'swami-temple-photos-cache',
                 expiration: {
-                  maxEntries: 120,
-                  maxAgeSeconds: 60 * 60 * 24 * 60, // 60 days
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

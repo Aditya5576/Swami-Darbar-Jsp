@@ -13,4 +13,6 @@ private-archive/
 *.sha256
 .env*
 !.env.example
-
+# Defense-in-depth: exclude real payment screenshots / private WhatsApp attachments
+**/WhatsApp_Image_*
+public/assets/aistudio/WhatsApp_Image_*

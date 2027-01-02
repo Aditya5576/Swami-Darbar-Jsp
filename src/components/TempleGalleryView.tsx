@@ -4,10 +4,15 @@ import {
   TempleGalleryResponse,
   TEMPLE_ALBUM_INFO,
   TEMPLE_SEED_PHOTOS,
-  isValidGooglePhotoBaseUrl,
   buildGooglePhotoUrl,
   countNewlyAddedPhotos,
 } from '../data/templeGallery';
+import {
+  sanitizeGalleryPhotos,
+  loadCachedGalleryState,
+  saveCachedGalleryState,
+  pruneWithdrawnGalleryMediaCaches,
+} from '../utils/galleryCache';
 import { toMarathiDigits } from '../data/saramrut';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -30,43 +35,26 @@ import {
   Eye,
 } from 'lucide-react';
 
-const GALLERY_CACHE_KEY = 'swami_temple_gallery_cache_v1';
 const INITIAL_GRID_COUNT = 12;
 const GRID_STEP_COUNT = 18;
 const AUTOPLAY_INTERVAL_MS = 4000;
 
-function sanitizePhotos(items: unknown): TemplePhoto[] {
-  if (!Array.isArray(items)) return [];
-  const seen = new Set<string>();
-  const clean: TemplePhoto[] = [];
-  for (const raw of items) {
-    if (!raw || typeof raw !== 'object') continue;
-    const item = raw as Partial<TemplePhoto>;
-    const baseUrl = typeof item.baseUrl === 'string' ? item.baseUrl.trim() : '';
-    if (!isValidGooglePhotoBaseUrl(baseUrl) || seen.has(baseUrl)) continue;
-    seen.add(baseUrl);
-    const takenAt =
-      typeof item.takenAt === 'number' && Number.isFinite(item.takenAt) && item.takenAt > 0
-        ? item.takenAt
-        : undefined;
-    clean.push({
-      id: typeof item.id === 'string' && item.id ? item.id : `photo-${clean.length + 1}`,
-      baseUrl,
-      index: clean.length + 1,
-      ...(takenAt ? { takenAt } : {}),
-    });
-  }
-  return clean;
-}
-
-function loadCachedPhotos(): TemplePhoto[] {
+function readInitialGalleryState() {
   try {
-    const raw = localStorage.getItem(GALLERY_CACHE_KEY);
-    if (!raw) return TEMPLE_SEED_PHOTOS;
-    const parsed = sanitizePhotos(JSON.parse(raw));
-    return parsed.length > 0 ? parsed : TEMPLE_SEED_PHOTOS;
+    return loadCachedGalleryState(
+      typeof window !== 'undefined' ? window.localStorage : null,
+      Date.now(),
+      TEMPLE_SEED_PHOTOS
+    );
   } catch {
-    return TEMPLE_SEED_PHOTOS;
+    return {
+      photos: TEMPLE_SEED_PHOTOS,
+      source: 'fallback' as const,
+      isExpired: false,
+      isEmptyConfirmed: false,
+      fetchedAt: null,
+      order: null,
+    };
   }
 }
 
@@ -74,7 +62,14 @@ export const TempleGalleryView: React.FC = () => {
   const { language, t } = useLanguage();
   const network = useNetworkStatus();
 
-  const [photos, setPhotos] = useState<TemplePhoto[]>(() => loadCachedPhotos());
+  const initialGalleryRef = useRef<ReturnType<typeof readInitialGalleryState> | null>(null);
+  if (initialGalleryRef.current === null) {
+    initialGalleryRef.current = readInitialGalleryState();
+  }
+  const initialGallery = initialGalleryRef.current;
+
+  const [photos, setPhotos] = useState<TemplePhoto[]>(initialGallery.photos);
+  const [isEmptyConfirmed, setIsEmptyConfirmed] = useState<boolean>(initialGallery.isEmptyConfirmed);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
@@ -82,8 +77,8 @@ export const TempleGalleryView: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const [syncOrder, setSyncOrder] = useState<'newest' | 'album' | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(initialGallery.fetchedAt);
+  const [syncOrder, setSyncOrder] = useState<'newest' | 'album' | null>(initialGallery.order);
   const [imageLoading, setImageLoading] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -99,7 +94,7 @@ export const TempleGalleryView: React.FC = () => {
 
   const totalCount = photos.length;
   const safeIndex = totalCount > 0 ? Math.min(activeIndex, totalCount - 1) : 0;
-  const activePhoto = photos[safeIndex] || TEMPLE_SEED_PHOTOS[0];
+  const activePhoto = photos[safeIndex] ?? (isEmptyConfirmed ? null : TEMPLE_SEED_PHOTOS[0]);
 
   // Responsive CDN dimensions tuned for crisp viewing and 2G/3G Data-Saver
   const featuredWidth = network.isDataSaverActive ? 720 : 1080;
@@ -136,11 +131,39 @@ export const TempleGalleryView: React.FC = () => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         const data = (await res.json()) as TempleGalleryResponse;
-        const validList = sanitizePhotos(data.photos);
+        const validList = sanitizeGalleryPhotos(data.photos, Number.MAX_SAFE_INTEGER);
+        const isAuthoritativeLive = data.source === 'live';
 
-        if (validList.length > 0) {
+        if (validList.length === 0 && data.emptyConfirmed === true) {
+          setPhotos([]);
+          setIsEmptyConfirmed(true);
+          setActiveIndex(0);
+          setIsAutoPlaying(false);
+          setIsLightboxOpen(false);
+          if (data.fetchedAt) setLastSyncedAt(data.fetchedAt);
+          if (data.order) setSyncOrder(data.order);
+          saveCachedGalleryState(window.localStorage, {
+            photos: [],
+            source: data.source,
+            fetchedAt: data.fetchedAt,
+            order: data.order,
+            emptyConfirmed: true,
+          });
+          if (isAuthoritativeLive) {
+            void pruneWithdrawnGalleryMediaCaches([], { clearFeedCache: true });
+          }
+          if (manual) {
+            setSyncMessage(
+              language === 'mr'
+                ? 'या शेअर केलेल्या अल्बममध्ये सध्या कोणतेही सार्वजनिक फोटो उपलब्ध नाहीत.'
+                : 'No public photos are currently available in the shared album.'
+            );
+            window.setTimeout(() => setSyncMessage(null), 4000);
+          }
+        } else if (validList.length > 0) {
           const added = countNewlyAddedPhotos(photosRef.current, validList);
           setPhotos(validList);
+          setIsEmptyConfirmed(false);
           if (added > 0 && photosRef.current.length > 0) {
             setActiveIndex(0);
           }
@@ -150,10 +173,17 @@ export const TempleGalleryView: React.FC = () => {
           if (data.order) {
             setSyncOrder(data.order);
           }
-          try {
-            localStorage.setItem(GALLERY_CACHE_KEY, JSON.stringify(validList));
-          } catch {
-            // ignore quota errors
+          if (isAuthoritativeLive || data.source === 'cache') {
+            saveCachedGalleryState(window.localStorage, {
+              photos: validList,
+              source: data.source,
+              fetchedAt: data.fetchedAt,
+              order: data.order,
+              emptyConfirmed: false,
+            });
+          }
+          if (isAuthoritativeLive) {
+            void pruneWithdrawnGalleryMediaCaches(validList.map(p => p.baseUrl));
           }
 
           if (manual) {
@@ -320,7 +350,11 @@ export const TempleGalleryView: React.FC = () => {
   const remainingCount = Math.max(0, totalCount - visiblePhotos.length);
 
   const counterText =
-    language === 'mr'
+    totalCount === 0
+      ? language === 'mr'
+        ? '० / ०'
+        : '0 / 0'
+      : language === 'mr'
       ? `${toMarathiDigits(safeIndex + 1)} / ${toMarathiDigits(totalCount)}`
       : `${safeIndex + 1} / ${totalCount}`;
 
@@ -362,132 +396,150 @@ export const TempleGalleryView: React.FC = () => {
         )}
 
         {/* Dignified Swipeable Photo Stage (Never crops Murti portraits) */}
-        <div
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          className="relative bg-stone-950 aspect-[4/3] sm:aspect-[16/10] w-full flex items-center justify-center overflow-hidden select-none"
-        >
-          <img
-            key={activePhoto.baseUrl}
-            src={buildGooglePhotoUrl(activePhoto.baseUrl, featuredWidth, false)}
-            alt={
-              language === 'mr'
-                ? `श्री स्वामी समर्थ सेवा दरबार दर्शन छायाचित्र ${toMarathiDigits(safeIndex + 1)}`
-                : `Shree Swami Samarth Seva Darbar photo ${safeIndex + 1}`
-            }
-            referrerPolicy="no-referrer"
-            onLoad={() => setImageLoading(false)}
-            onError={e => {
-              setImageLoading(false);
-              (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/img_2912_1024_edcd846d.jpg';
-            }}
-            onClick={() => {
-              setIsAutoPlaying(false);
-              setIsLightboxOpen(true);
-            }}
-            className={`w-full h-full object-contain cursor-pointer transition-opacity duration-200 ${
-              imageLoading ? 'opacity-65' : 'opacity-100'
-            }`}
-          />
+        {activePhoto ? (
+          <>
+            <div
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+              className="relative bg-stone-950 aspect-[4/3] sm:aspect-[16/10] w-full flex items-center justify-center overflow-hidden select-none"
+            >
+              <img
+                key={activePhoto.baseUrl}
+                src={buildGooglePhotoUrl(activePhoto.baseUrl, featuredWidth, false)}
+                alt={
+                  language === 'mr'
+                    ? `श्री स्वामी समर्थ सेवा दरबार दर्शन छायाचित्र ${toMarathiDigits(safeIndex + 1)}`
+                    : `Shree Swami Samarth Seva Darbar photo ${safeIndex + 1}`
+                }
+                referrerPolicy="no-referrer"
+                onLoad={() => setImageLoading(false)}
+                onError={e => {
+                  setImageLoading(false);
+                  (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/img_2912_1024_edcd846d.jpg';
+                }}
+                onClick={() => {
+                  setIsAutoPlaying(false);
+                  setIsLightboxOpen(true);
+                }}
+                className={`w-full h-full object-contain cursor-pointer transition-opacity duration-200 ${
+                  imageLoading ? 'opacity-65' : 'opacity-100'
+                }`}
+              />
 
-          {/* Subtle Left / Right Floating Navigation Arrows */}
-          {totalCount > 1 && (
-            <>
+              {/* Subtle Left / Right Floating Navigation Arrows */}
+              {totalCount > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => goPrev(true)}
+                    aria-label={t('galleryPrev')}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center border border-white/20 backdrop-blur-xs transition active:scale-95"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goNext(true)}
+                    aria-label={t('galleryNext')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center border border-white/20 backdrop-blur-xs transition active:scale-95"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
+
+              {/* Top-right Fullscreen Tap Hint */}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAutoPlaying(false);
+                  setIsLightboxOpen(true);
+                }}
+                aria-label={t('galleryFullscreen')}
+                title={t('galleryFullscreen')}
+                className="absolute top-2.5 right-2.5 min-w-[40px] min-h-[40px] px-2.5 rounded-xl bg-black/55 hover:bg-black/75 text-white text-[11px] font-bold flex items-center gap-1.5 border border-white/20 backdrop-blur-xs transition active:scale-95"
+              >
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">{t('galleryFullscreen')}</span>
+              </button>
+            </div>
+
+            {/* Slideshow Controls Bar — crisp single non-wrapping row from 320px up */}
+            <div className="p-2.5 sm:p-3.5 bg-amber-50/50 border-t border-orange-100 flex items-center flex-nowrap gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => goPrev(true)}
                 aria-label={t('galleryPrev')}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center border border-white/20 backdrop-blur-xs transition active:scale-95"
+                className="min-w-[44px] min-h-[44px] px-2 sm:px-3 py-2 rounded-xl bg-white hover:bg-orange-50 border border-orange-200 text-orange-950 text-xs font-bold flex items-center justify-center gap-1 transition active:scale-95 whitespace-nowrap shrink-0"
               >
-                <ChevronLeft className="w-5 h-5" />
+                <ChevronLeft className="w-4 h-4 text-orange-700 shrink-0" />
+                <span className="hidden sm:inline">{t('galleryPrev')}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setIsAutoPlaying(prev => !prev)}
+                className={`flex-1 min-w-0 min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition active:scale-95 whitespace-nowrap shadow-2xs ${
+                  isAutoPlaying
+                    ? 'bg-orange-700 hover:bg-orange-800 text-white'
+                    : 'bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white'
+                }`}
+              >
+                {isAutoPlaying ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5 fill-current shrink-0" />
+                    <span className="truncate">{t('galleryPauseSlideshow')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                    <span className="truncate">{t('galleryPlaySlideshow')}</span>
+                  </>
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => goNext(true)}
                 aria-label={t('galleryNext')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center border border-white/20 backdrop-blur-xs transition active:scale-95"
+                className="min-w-[44px] min-h-[44px] px-2 sm:px-3 py-2 rounded-xl bg-white hover:bg-orange-50 border border-orange-200 text-orange-950 text-xs font-bold flex items-center justify-center gap-1 transition active:scale-95 whitespace-nowrap shrink-0"
               >
-                <ChevronRight className="w-5 h-5" />
+                <span className="hidden sm:inline">{t('galleryNext')}</span>
+                <ChevronRight className="w-4 h-4 text-orange-700 shrink-0" />
               </button>
-            </>
-          )}
 
-          {/* Top-right Fullscreen Tap Hint */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsAutoPlaying(false);
-              setIsLightboxOpen(true);
-            }}
-            aria-label={t('galleryFullscreen')}
-            title={t('galleryFullscreen')}
-            className="absolute top-2.5 right-2.5 min-w-[40px] min-h-[40px] px-2.5 rounded-xl bg-black/55 hover:bg-black/75 text-white text-[11px] font-bold flex items-center gap-1.5 border border-white/20 backdrop-blur-xs transition active:scale-95"
-          >
-            <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">{t('galleryFullscreen')}</span>
-          </button>
-        </div>
-
-        {/* Slideshow Controls Bar — crisp single non-wrapping row from 320px up */}
-        <div className="p-2.5 sm:p-3.5 bg-amber-50/50 border-t border-orange-100 flex items-center flex-nowrap gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => goPrev(true)}
-            aria-label={t('galleryPrev')}
-            className="min-w-[44px] min-h-[44px] px-2 sm:px-3 py-2 rounded-xl bg-white hover:bg-orange-50 border border-orange-200 text-orange-950 text-xs font-bold flex items-center justify-center gap-1 transition active:scale-95 whitespace-nowrap shrink-0"
-          >
-            <ChevronLeft className="w-4 h-4 text-orange-700 shrink-0" />
-            <span className="hidden sm:inline">{t('galleryPrev')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsAutoPlaying(prev => !prev)}
-            className={`flex-1 min-w-0 min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition active:scale-95 whitespace-nowrap shadow-2xs ${
-              isAutoPlaying
-                ? 'bg-orange-700 hover:bg-orange-800 text-white'
-                : 'bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white'
-            }`}
-          >
-            {isAutoPlaying ? (
-              <>
-                <Pause className="w-3.5 h-3.5 fill-current shrink-0" />
-                <span className="truncate">{t('galleryPauseSlideshow')}</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                <span className="truncate">{t('galleryPlaySlideshow')}</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => goNext(true)}
-            aria-label={t('galleryNext')}
-            className="min-w-[44px] min-h-[44px] px-2 sm:px-3 py-2 rounded-xl bg-white hover:bg-orange-50 border border-orange-200 text-orange-950 text-xs font-bold flex items-center justify-center gap-1 transition active:scale-95 whitespace-nowrap shrink-0"
-          >
-            <span className="hidden sm:inline">{t('galleryNext')}</span>
-            <ChevronRight className="w-4 h-4 text-orange-700 shrink-0" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDownloadPhoto(safeIndex + 1)}
-            disabled={isDownloading}
-            aria-label={t('galleryDownload')}
-            title={t('galleryDownload')}
-            className="min-w-[44px] min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-2xs transition active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-65"
-          >
-            {isDownloading ? (
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-            ) : (
-              <Download className="w-4 h-4 shrink-0" />
-            )}
-            <span className="hidden xs:inline">{isDownloading ? t('galleryDownloading') : t('galleryDownload')}</span>
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={() => handleDownloadPhoto(safeIndex + 1)}
+                disabled={isDownloading}
+                aria-label={t('galleryDownload')}
+                title={t('galleryDownload')}
+                className="min-w-[44px] min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-2xs transition active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-65"
+              >
+                {isDownloading ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <Download className="w-4 h-4 shrink-0" />
+                )}
+                <span className="hidden xs:inline">{isDownloading ? t('galleryDownloading') : t('galleryDownload')}</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="px-5 py-10 text-center space-y-2 bg-amber-50/40">
+            <Images className="w-8 h-8 text-orange-400 mx-auto" />
+            <p className="text-sm font-black text-orange-950">
+              {language === 'mr'
+                ? 'सध्या अल्बममध्ये कोणतेही फोटो उपलब्ध नाहीत'
+                : 'No photos are currently available in this album'}
+            </p>
+            <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+              {language === 'mr'
+                ? 'अधिकृत Google Photos अल्बममधील जुनी छायाचित्रे काढली असू शकतात किंवा सध्या रिकामा आहे. कृपया पुन्हा ताजे करून तपासा.'
+                : 'Previously shared photos may have been removed or the album is currently empty. Please refresh to check again.'}
+            </p>
+          </div>
+        )}
       </section>
 
       {/* 2. Uncluttered Expandable Photo Grid */}
@@ -625,7 +677,7 @@ export const TempleGalleryView: React.FC = () => {
       </section>
 
       {/* 4. Fullscreen Darshan Lightbox Modal */}
-      {isLightboxOpen && (
+      {isLightboxOpen && activePhoto && (
         <div
           ref={lightboxDialogRef}
           tabIndex={-1}

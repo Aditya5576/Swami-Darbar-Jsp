@@ -37,7 +37,7 @@ import {
   formatIndianCurrency,
 } from '../../utils/currencyWords';
 import {
-  classifyDonationBeneficiary,
+  evaluateDonationBeneficiary,
   validateDonorSubmission,
   type DonationOcrParseResult,
 } from '../../utils/donationOcrParser';
@@ -478,10 +478,14 @@ const DonationViewInner: React.FC = () => {
               return language === 'mr'
                 ? 'देणगी पोच प्रक्रिया सध्या उपलब्ध नाही.'
                 : 'Donation acknowledgement submission is currently unavailable.';
+            case 'beneficiary_conflict':
+              return language === 'mr'
+                ? 'स्क्रीनशॉटवरील प्राप्तकर्ता नाव आणि UPI आयडी यामध्ये विसंगती आढळली आहे. कृपया स्क्रीनशॉट तपासून स्पष्ट प्रत अपलोड करा.'
+                : 'Conflicting recipient details were detected (recipient name and UPI ID disagree or multiple recipient UPI IDs were found). Please verify and upload a clearer screenshot.';
             case 'wrong_beneficiary':
               return language === 'mr'
-                ? 'स्क्रीनशॉटवरील प्राप्तकर्ता नाव दरबारच्या अधिकृत खात्याशी (Shri Swami Samarth Seva Darbar / Getepay.gvi.SB0354302@vvsbbank) जुळत नाही.'
-                : 'The detected payee does not match the official Darbar account (Shri Swami Samarth Seva Darbar / Getepay.gvi.SB0354302@vvsbbank).';
+                ? 'स्क्रीनशॉटवरील प्राप्तकर्ता खाते दरबारच्या अधिकृत खात्याशी (Shri Swami Samarth Seva Darbar / Getepay.gvi.SB0354302@vvsbbank) जुळत नाही.'
+                : 'The recipient account on this screenshot does not match the official Darbar account (Shri Swami Samarth Seva Darbar / Getepay.gvi.SB0354302@vvsbbank).';
             case 'ocr_not_ready':
               return language === 'mr'
                 ? 'कृपया वैध पेमेंट स्क्रीनशॉट अपलोड करून तपशील वाचू द्या.'
@@ -1157,40 +1161,148 @@ const DonationViewInner: React.FC = () => {
                               ? 'प्राप्तकर्ता (फक्त पाहण्यासाठी)'
                               : 'Detected Beneficiary (Display Only)'}
                           </span>
-                          <p className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-700 flex items-center break-words leading-snug">
-                            {ocrResult.data.beneficiaryName ??
-                              (language === 'mr' ? 'ओळखले गेले नाही' : 'Not detected')}
-                          </p>
+                          <div className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-700 flex flex-col justify-center gap-0.5 break-words leading-snug">
+                            <span>
+                              {ocrResult.data.beneficiaryName ??
+                                (language === 'mr' ? 'ओळखले गेले नाही' : 'Not detected')}
+                            </span>
+                            {ocrResult.data.beneficiaryUpiId && (
+                              <span className="text-[11px] font-mono text-slate-600 break-all">
+                                UPI ID: {ocrResult.data.beneficiaryUpiId}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
 
-                    {classifyDonationBeneficiary(
-                      ocrResult.data.beneficiaryName,
-                      DONATION_OFFICIAL_CONFIG
-                    ) === 'unverified_missing' && (
-                      <div
-                        role="alert"
-                        className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 text-xs sm:text-sm text-amber-950 flex items-start gap-2.5"
-                      >
-                        <AlertTriangle
-                          className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                        <div className="space-y-0.5 min-w-0">
-                          <p className="font-extrabold leading-snug">
-                            {language === 'mr'
-                              ? 'चेतावणी: लाभार्थ्याची पडताळणी झालेली नाही (तात्पुरती पोच)'
-                              : 'Warning: Beneficiary Unverified (Provisional Acknowledgement Only)'}
-                          </p>
-                          <p className="text-xs text-amber-900 leading-relaxed">
-                            {language === 'mr'
-                              ? 'स्क्रीनशॉटमध्ये अधिकृत लाभार्थ्याचे नाव स्पष्ट आढळले नाही. तयार होणाऱ्या PDF पोचपावतीवरही ही चेतावणी नमूद केली जाईल. ही बँक पडताळणी नसून दरबारकडून स्वतंत्रपणे खात्री केली जाईल.'
-                              : 'The official beneficiary name could not be confirmed from this screenshot. The generated PDF will carry an explicit Beneficiary Unverified warning. This does not imply bank verification.'}
-                          </p>
+                    {(() => {
+                      const beneficiaryEval = evaluateDonationBeneficiary(
+                        {
+                          beneficiaryName: ocrResult.data.beneficiaryName,
+                          beneficiaryUpiId: ocrResult.data.beneficiaryUpiId,
+                          beneficiaryEvidence: ocrResult.data.beneficiaryEvidence,
+                        },
+                        DONATION_OFFICIAL_CONFIG
+                      );
+
+                      if (beneficiaryEval.status === 'official_match') {
+                        const matchedByUpi = beneficiaryEval.matchSource === 'exact_upi_id';
+                        const matchedByAlias = beneficiaryEval.matchSource === 'owner_provided_alias';
+                        return (
+                          <div
+                            role="status"
+                            className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs sm:text-sm text-emerald-950 flex items-start gap-2.5"
+                          >
+                            <CheckCircle2
+                              className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                              aria-hidden="true"
+                            />
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="font-extrabold leading-snug">
+                                {matchedByUpi
+                                  ? language === 'mr'
+                                    ? 'प्राप्तकर्ता UPI आयडी अधिकृत दरबार खात्याशी जुळला आहे (तात्पुरती पोच).'
+                                    : 'Recipient UPI ID matches the official Darbar account (provisional only).'
+                                  : matchedByAlias
+                                    ? language === 'mr'
+                                      ? 'प्राप्तकर्ता नाव दरबारच्या ओळखल्या गेलेल्या ट्रस्ट नावाशी जुळते (तात्पुरती पोच).'
+                                      : 'Recipient name matches the recognized Darbar trust alias (provisional only).'
+                                    : language === 'mr'
+                                      ? 'प्राप्तकर्ता तपशील अधिकृत दरबार खात्याशी जुळतात (तात्पुरती पोच).'
+                                      : 'Recipient details match the official Darbar account (provisional only).'}
+                              </p>
+                              <p className="text-xs text-emerald-900 leading-relaxed">
+                                {language === 'mr'
+                                  ? 'हे केवळ ऑन-डिव्हाइस वाचन आहे; बँक पेमेंट पडताळणी नसून अंतिम पुष्टी दरबारकडून स्वतंत्रपणे केली जाईल.'
+                                  : 'This is an on-device match only — not bank verification. Final confirmation is subject to official Darbar records.'}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (beneficiaryEval.status === 'conflict') {
+                        return (
+                          <div
+                            role="alert"
+                            className="rounded-xl bg-red-50 border border-red-300 p-3.5 text-xs sm:text-sm text-red-950 flex items-start gap-2.5"
+                          >
+                            <ShieldAlert
+                              className="w-4 h-4 text-red-700 shrink-0 mt-0.5"
+                              aria-hidden="true"
+                            />
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="font-extrabold leading-snug">
+                                {language === 'mr'
+                                  ? 'प्राप्तकर्ता तपशिलांत विसंगती आढळली आहे — पोच तयार करणे थांबवले आहे.'
+                                  : 'Conflicting recipient details detected — acknowledgement blocked.'}
+                              </p>
+                              <p className="text-xs text-red-900 leading-relaxed">
+                                {language === 'mr'
+                                  ? 'स्क्रीनशॉटवरील प्राप्तकर्ता नाव आणि UPI आयडी परस्पर जुळत नाहीत किंवा एकापेक्षा जास्त प्राप्तकर्ता UPI आयडी आढळले आहेत. कृपया मूळ स्क्रीनशॉट तपासा किंवा स्पष्ट स्क्रीनशॉट अपलोड करा.'
+                                  : 'The recipient name and UPI ID disagree, or multiple recipient UPI IDs were found. Please inspect your screenshot carefully or upload a clearer image.'}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (beneficiaryEval.status === 'wrong_beneficiary') {
+                        return (
+                          <div
+                            role="alert"
+                            className="rounded-xl bg-red-50 border border-red-300 p-3.5 text-xs sm:text-sm text-red-950 flex items-start gap-2.5"
+                          >
+                            <ShieldAlert
+                              className="w-4 h-4 text-red-700 shrink-0 mt-0.5"
+                              aria-hidden="true"
+                            />
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="font-extrabold leading-snug">
+                                {language === 'mr'
+                                  ? 'प्राप्तकर्ता खाते दरबारच्या अधिकृत खात्याशी जुळत नाही.'
+                                  : 'Recipient account does not match the official Darbar account.'}
+                              </p>
+                              <p className="text-xs text-red-900 leading-relaxed">
+                                {language === 'mr'
+                                  ? 'अधिकृत खाते: Shri Swami Samarth Seva Darbar (Getepay.gvi.SB0354302@vvsbbank). चुकीच्या प्राप्तकर्त्याच्या स्क्रीनशॉटवरून पोच तयार करता येत नाही.'
+                                  : 'Official account: Shri Swami Samarth Seva Darbar (Getepay.gvi.SB0354302@vvsbbank). Acknowledgements cannot be generated for a different recipient account.'}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          role="alert"
+                          className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 text-xs sm:text-sm text-amber-950 flex items-start gap-2.5"
+                        >
+                          <AlertTriangle
+                            className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="font-extrabold leading-snug">
+                              {language === 'mr'
+                                ? 'चेतावणी: लाभार्थ्याची पडताळणी झालेली नाही (तात्पुरती पोच)'
+                                : 'Warning: Beneficiary Unverified (Provisional Acknowledgement Only)'}
+                            </p>
+                            <p className="text-xs text-amber-900 leading-relaxed">
+                              {beneficiaryEval.reason === 'incomplete_recipient_name' ||
+                              beneficiaryEval.reason === 'partial_recipient_upi'
+                                ? language === 'mr'
+                                  ? 'स्क्रीनशॉटवरील प्राप्तकर्त्याचे पूर्ण नाव किंवा UPI आयडी स्पष्टपणे वाचता आले नाही. हा विसंगत प्राप्तकर्ता असल्याची पुष्टी नाही; कृपया मूळ स्क्रीनशॉटवरून स्वतः खात्री करा. तयार होणाऱ्या PDF पोचपावतीवरही लाभार्थी अपुष्ट असल्याची नोंद राहील.'
+                                  : 'Recipient details could not be fully extracted from this screenshot (this is NOT a confirmed mismatch). Please verify against the original screenshot. The generated PDF will carry a Beneficiary Unverified warning.'
+                                : language === 'mr'
+                                  ? 'स्क्रीनशॉटमध्ये अधिकृत लाभार्थ्याचे नाव स्पष्ट आढळले नाही. तयार होणाऱ्या PDF पोचपावतीवरही ही चेतावणी नमूद केली जाईल. ही बँक पडताळणी नसून दरबारकडून स्वतंत्रपणे खात्री केली जाईल.'
+                                  : 'The official beneficiary details could not be confirmed from this screenshot. The generated PDF will carry an explicit Beneficiary Unverified warning. This does not imply bank verification.'}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* User-Entered Donor Name & City */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-3 border-t border-orange-100">

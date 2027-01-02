@@ -1313,7 +1313,7 @@ describe('Post-Splash Publish Update Popup & Faster Splash Timing', () => {
     assert.equal(hasUnreadRelease(freshUser), false);
 
     // 2. Existing user who dismissed an older release key receives the new popup once
-    for (const oldKey of ['2.5.0:build-1', '2.6.0:local', '2.6.0:dev', '2.6.0:build-1700000000', '2.6.0:2026-12-25-mp062-update']) {
+    for (const oldKey of ['2.5.0:build-1', '2.6.0:local', '2.6.0:dev', '2.6.0:build-1700000000', '2.6.0:2026-12-25-mp062-update', '2.7.0:2026-12-30-v2-7-0-release']) {
       const upgradingUser = createMemoryStorage();
       upgradingUser.setItem(RELEASE_SEEN_STORAGE_KEY, oldKey);
       assert.equal(hasUnreadRelease(upgradingUser), true, `Old key ${oldKey} must trigger new release popup`);
@@ -1360,15 +1360,15 @@ describe('Post-Splash Publish Update Popup & Faster Splash Timing', () => {
 
     const mrHtml = renderModalWithLang('mr');
     const enHtml = renderModalWithLang('en');
-    assert.ok(mrHtml.includes('अधिकृत २०२७ दिनदर्शिका') && mrHtml.includes('दिनदर्शिका व सण विभाग सुधारणा'));
-    assert.ok(mrHtml.includes('ग्रंथ व सुलभ वाचन नेव्हिगेशन') && mrHtml.includes('केंद्र सेवा व दर्शन गॅलरी'));
-    assert.ok(mrHtml.includes('श्री माता अन्नपूर्णा योजना') && mrHtml.includes('ऑफलाईन, बॅकअप, जप व देणगी'));
+    assert.ok(mrHtml.includes('UPI अ‍ॅप्समधील स्क्रीनशॉट वाचन सुधारणा') && mrHtml.includes('Paytm प्राप्तकर्ता व UPI आयडी दुरुस्ती'));
+    assert.ok(mrHtml.includes('गॅलरी गोपनीयता व कॅशे व्यवस्थापन') && mrHtml.includes('सर्व्हर सुरक्षा व पॅकेज संरक्षण'));
+    assert.ok(mrHtml.includes('तात्पुरती देणगी पावती व सुरक्षा जतन'));
     assert.ok(mrHtml.includes('जुने उघडलेले टॅब बंद करून पुन्हा उघडा'));
-    assert.ok(enHtml.includes('Official 2027 Darbar Calendar') && enHtml.includes('Calendar &amp; Festivals UI Improvements'));
-    assert.ok(enHtml.includes('Granth &amp; Reader Navigation') && enHtml.includes('Kendra Services &amp; Gallery'));
-    assert.ok(enHtml.includes('Shri Mata Annapurna Yojana') && enHtml.includes('Offline, Backup, Japa &amp; Donation'));
+    assert.ok(enHtml.includes('Improved UPI Screenshot Recognition') && enHtml.includes('Paytm Beneficiary &amp; Wrapped UPI Fix'));
+    assert.ok(enHtml.includes('Gallery Privacy &amp; Cache Management') && enHtml.includes('Server Security &amp; Package Protection'));
+    assert.ok(enHtml.includes('Provisional Donation Safeguards'));
     assert.ok(enHtml.includes('close and reopen open tabs'));
-    // Deferred detailed Panchang and cancelled direct UPI must not be announced in v2.7.0
+    // Deferred detailed Panchang and cancelled direct UPI must not be announced in v2.7.1
     assert.ok(!/date\s*panchang|drik\s*panchang|ghabaad|bhadra|rashi\s*pravesha|astronomy\s*engine|direct\s*upi|mp090/i.test(enHtml));
     assert.ok(!/तपशीलवार पंचांग|घाबाद|भद्रा|राशी प्रवेश/.test(mrHtml));
     assert.ok(!enHtml.includes('14 sacred Stotras'), 'Stale v2.6.0 Stotra count must not reappear');
